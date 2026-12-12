@@ -68,9 +68,6 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
 }
 .board .cell:not(.ship):not(.preview-ok):not(.preview-bad):not(.hit):not(.sunk):hover:not(:disabled) { background: var(--water-hover); }
 .board .cell:disabled { cursor: default; opacity: 1; }
-.board .cell.ship { background: var(--ship); }
-.board .cell.preview-ok { background: var(--ok); }
-.board .cell.preview-bad { background: var(--bad); }
 .board .cell.selected { outline: 2px solid #ffd447; outline-offset: -2px; }
 .board .cell.hit { background: var(--hit); }
 .board .cell.sunk { background: var(--sunk); }
@@ -140,8 +137,6 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
 /* The whole dock entry can be pressed to drag, not just the little squares */
 .ship-list li { touch-action: none; cursor: grab; }
 .dock-ship { display: inline-flex; gap: 2px; padding: 4px; margin: -4px; }
-.dock-ship span { width: 1.15rem; height: 1.15rem; border-radius: 3px; background: var(--ship); }
-.ship-list li.placed .dock-ship span { background: #5b6b7a; }
 .ship-list li.placed { opacity: 0.75; }
 .drag-ghost {
   position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none;
@@ -149,15 +144,73 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
 }
 .drag-ghost.vertical { flex-direction: column; }
 .drag-ghost.over-board { opacity: 0; }
-.drag-ghost span {
-  width: var(--size); height: var(--size); border-radius: 3px;
-  background: var(--ship); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-}
 body.dragging, body.dragging * { cursor: grabbing !important; }
 @media (max-width: 600px) {
   /* Keep the dock and buttons close under the board on phones */
   .place-layout { gap: 0.75rem; }
   .ship-list { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem; }
   .ship-list li { margin: 0; padding: 0.45rem 0.5rem; font-size: 0.9rem; }
+}
+
+/* ---------- Ship graphics ----------
+   Each ship square draws its piece of the hull in ::before: a pointed bow, a
+   rounded stern, gun turrets in the middle and a bridge at the back. The hull
+   pokes 1px into the gap either side so the pieces join up into one ship. */
+:root {
+  --hull: linear-gradient(#b3c1ce, #7d8e9e 55%, #66778a);
+  --hull-v: linear-gradient(90deg, #b3c1ce, #7d8e9e 55%, #66778a);
+  --turret: radial-gradient(circle, #46566a 0 26%, #9fb0bf 27% 33%, transparent 34%);
+  --bridge: linear-gradient(#e6edf3, #8899a9) center / 46% 52% no-repeat;
+}
+.board .cell.h::before, .board .cell.v::before {
+  content: ""; position: absolute; pointer-events: none;
+  background: var(--turret), var(--hull);
+}
+.board .cell.v::before { background: var(--turret), var(--hull-v); }
+.board .cell.h::before { top: 20%; bottom: 20%; left: -1px; right: -1px; }
+.board .cell.v::before { left: 20%; right: 20%; top: -1px; bottom: -1px; }
+.board .cell.h.bow::before { left: 4%; clip-path: polygon(0 50%, 55% 0, 100% 0, 100% 100%, 55% 100%); background: var(--hull); }
+.board .cell.v.bow::before { top: 4%; clip-path: polygon(50% 0, 100% 55%, 100% 100%, 0 100%, 0 55%); background: var(--hull-v); }
+.board .cell.h.stern::before { right: 8%; border-radius: 0 40% 40% 0; background: var(--bridge), var(--hull); }
+.board .cell.v.stern::before { bottom: 8%; border-radius: 0 0 40% 40%; background: var(--bridge), var(--hull-v); }
+/* Selected ship while placing: a warm highlight */
+.board .cell.selected::before { filter: sepia(0.7) saturate(2.2) brightness(1.05); }
+/* Placement preview: the ship's outline in green (fits) or red (doesn't) */
+.board .cell.preview-ok::before { filter: sepia(1) hue-rotate(70deg) saturate(4) brightness(0.9); }
+.board .cell.preview-bad::before { filter: sepia(1) hue-rotate(-50deg) saturate(6) brightness(0.85); }
+.board .cell.preview-bad:not(.h):not(.v) { background: var(--bad); }
+/* Battle: a hit on a ship you can see keeps the hull, a sunk ship is a wreck */
+.board .cell.ship.hit { background: #7a3326; }
+.board .cell.ship.sunk { background: #3d1712; }
+.board .cell.ship.sunk::before { filter: grayscale(0.6) brightness(0.55) sepia(0.5); }
+.board .cell::after { z-index: 1; }
+.board .cell.ship.hit::after, .board .cell.ship.sunk::after { color: #ffb199; text-shadow: 0 0 4px #e04f3a, 0 0 2px #000; font-weight: 700; }
+
+/* The same hull for the dock and the ship being dragged */
+.dock-ship { gap: 0; }
+.dock-ship span, .drag-ghost span {
+  position: relative; display: block; width: 1.15rem; height: 1.15rem;
+}
+.drag-ghost { gap: 0; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6)); }
+.drag-ghost span { width: calc(var(--size) + 2px); height: calc(var(--size) + 2px); }
+.dock-ship span::before, .drag-ghost span::before {
+  content: ""; position: absolute; inset: 20% 0; background: var(--turret), var(--hull);
+}
+.drag-ghost.vertical span::before { inset: 0 20%; background: var(--turret), var(--hull-v); }
+.dock-ship span:first-child::before, .drag-ghost span:first-child::before {
+  left: 4%; clip-path: polygon(0 50%, 55% 0, 100% 0, 100% 100%, 55% 100%); background: var(--hull);
+}
+.dock-ship span:last-child::before, .drag-ghost span:last-child::before {
+  right: 8%; border-radius: 0 40% 40% 0; background: var(--bridge), var(--hull);
+}
+.drag-ghost.vertical span:first-child::before {
+  inset: 4% 20% 0; clip-path: polygon(50% 0, 100% 55%, 100% 100%, 0 100%, 0 55%); background: var(--hull-v);
+}
+.drag-ghost.vertical span:last-child::before {
+  inset: 0 20% 8%; border-radius: 0 0 40% 40%; background: var(--bridge), var(--hull-v);
+}
+.ship-list li.placed .dock-ship { filter: grayscale(1) brightness(0.6); }
+@media (max-width: 600px) {
   .dock-ship span { width: 0.95rem; height: 0.95rem; }
 }
+.board .cell.ship.selected { outline: none; }

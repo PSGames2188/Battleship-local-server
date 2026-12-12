@@ -60,6 +60,19 @@ function buildGrid(container, onCell) {
   return cells;
 }
 
+/**
+ * Adds the classes that draw a ship's hull on the board: its direction (h or v)
+ * and whether each square is the bow, the middle or the stern. `only` limits
+ * which of the ship's squares are marked.
+ */
+function markHull(grid, cells, orientation, cls, only = cells) {
+  cells.forEach((c, i) => {
+    if (!only.includes(c)) return;
+    const part = i === 0 ? 'bow' : i === cells.length - 1 ? 'stern' : 'mid';
+    grid[c.row][c.col].classList.add(cls, orientation === VERTICAL ? 'v' : 'h', part);
+  });
+}
+
 function pips(n) { return '■'.repeat(n); }
 
 // ---------- 1. Fleet setup ----------
@@ -427,10 +440,8 @@ function renderBoardCells() {
   for (const row of placeCells) for (const btn of row) btn.className = 'cell';
   for (const ship of board.ships) {
     if (ship.id === moving) continue; // shown as the preview instead
-    for (const c of ship.cells) {
-      placeCells[c.row][c.col].classList.add('ship');
-      if (ship.id === state.selectedShip) placeCells[c.row][c.col].classList.add('selected');
-    }
+    markHull(placeCells, ship.cells, ship.orientation, 'ship');
+    if (ship.id === state.selectedShip) for (const c of ship.cells) placeCells[c.row][c.col].classList.add('selected');
   }
   let preview = null;
   if (drag?.moved && drag.anchor) {
@@ -441,9 +452,12 @@ function renderBoardCells() {
   if (preview) {
     const len = board.fleet[preview.id].length;
     const ok = canPlace(board, preview.id, preview.row, preview.col, preview.orientation).ok;
-    for (const c of shipCells(preview.row, preview.col, len, preview.orientation)) {
-      placeCells[c.row]?.[c.col]?.classList.add(ok ? 'preview-ok' : 'preview-bad');
-    }
+    const cells = shipCells(preview.row, preview.col, len, preview.orientation)
+      .filter((c) => placeCells[c.row]?.[c.col]);
+    // Where it overlaps a ship, tint that ship red rather than drawing two hulls.
+    const free = cells.filter((c) => !placeCells[c.row][c.col].classList.contains('ship'));
+    for (const c of cells) if (!free.includes(c)) placeCells[c.row][c.col].classList.add('preview-bad');
+    markHull(placeCells, cells, preview.orientation, ok ? 'preview-ok' : 'preview-bad', free);
   }
   const selected = placedShip(state.selectedShip);
   $('btn-rotate').textContent = selected
@@ -660,9 +674,11 @@ function paintBoard(cells, board, { revealShips }) {
   for (let r = 0; r < ROW_COUNT; r++) {
     for (let c = 0; c < COL_COUNT; c++) cells[r][c].className = 'cell';
   }
-  if (revealShips && board.ships) {
-    for (const ship of board.ships) for (const c of ship.cells) cells[c.row][c.col].classList.add('ship');
-  }
+  // Your own ships are always drawn; the enemy's only once sunk.
+  const ships = board.ships
+    ? board.ships.filter((s) => revealShips || sunk.has(s.id))
+    : board.sunkShips;
+  for (const ship of ships) markHull(cells, ship.cells, ship.orientation, 'ship');
   for (const shot of board.shots) {
     const btn = cells[shot.row][shot.col];
     if (shot.result === 'miss') { btn.classList.add('miss'); continue; }
