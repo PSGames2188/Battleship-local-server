@@ -1,0 +1,7 @@
+# Paste this block at the end of your existing Caddyfile.
+# "http://" means plain HTTP: Caddy won't try to get a certificate for this
+# name or redirect it to HTTPS, so browsers show no certificate warnings.
+# Online games use Server-Sent Events; Caddy streams them through as-is.
+http://battleship.local {
+	reverse_proxy battleship:3000
+}

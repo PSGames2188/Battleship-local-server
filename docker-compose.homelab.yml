@@ -1,0 +1,36 @@
+# Homelab add-on: serve the game at http://battleship.local through an existing
+# Caddy container, instead of http://<server-ip>:3000.
+#
+# Turn it on once, in this folder:
+#   echo "COMPOSE_FILE=docker-compose.yml:docker-compose.homelab.yml" > .env
+# After that, plain `docker compose up -d --build` uses both files.
+#
+# Needs: avahi-daemon running on the host, a Docker network called "web"
+# (`docker network create web`), and your Caddy container joined to it.
+services:
+  battleship:
+    # Stop publishing port 3000 on the host, so other apps can use it.
+    # Caddy reaches the game over the "web" network as battleship:3000.
+    # Fallback: to also open the game at http://<server-ip>:3000 again,
+    # change the next line to:  ports: !override ["3000:3000"]
+    ports: !reset []
+    networks:
+      - default
+      - web
+
+  mdns:
+    build: ./mdns
+    image: battleship-mdns:latest
+    container_name: battleship-mdns
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      MDNS_NAME: ${MDNS_NAME:-battleship.local}
+      # Leave empty to detect automatically, or set e.g. MDNS_IP=192.168.1.226 in .env
+      MDNS_IP: ${MDNS_IP:-}
+    volumes:
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+
+networks:
+  web:
+    external: true
