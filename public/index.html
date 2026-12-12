@@ -12,6 +12,12 @@
   </header>
 
   <main>
+    <!-- Separate-device games: code, opponent and connection status -->
+    <div id="online-bar" class="online-bar" hidden>
+      <div id="online-info" aria-live="polite"></div>
+      <button id="btn-leave">Leave game</button>
+    </div>
+
     <!-- 1. Choose a fleet -->
     <section id="screen-setup" class="screen">
       <h2>Who are you playing?</h2>
@@ -37,6 +43,24 @@
         <label class="name-field">Player 1 <input id="name-0" type="text" maxlength="16" placeholder="Player 1" autocomplete="off"></label>
         <label class="name-field">Player 2 <input id="name-1" type="text" maxlength="16" placeholder="Player 2" autocomplete="off"></label>
       </div>
+      <label class="choice">
+        <input type="radio" name="game-mode" value="online">
+        <span><strong>A friend on another device</strong>: a phone or PC on your home network</span>
+      </label>
+      <div id="online-options" class="sub-options" hidden>
+        <label class="name-field">Your name <input id="online-name" type="text" maxlength="16" placeholder="Your name" autocomplete="off"></label>
+        <label class="choice">
+          <input type="radio" name="online-action" value="host" checked>
+          <span><strong>Start a new game</strong> and get a code to give your friend</span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="online-action" value="join">
+          <span><strong>Join a friend's game</strong> with their code</span>
+        </label>
+        <label id="join-code-field" class="name-field" hidden>Code <input id="join-code" type="text" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text"></label>
+      </div>
+
+      <div id="fleet-section">
 
       <h2>Choose your fleet</h2>
       <label class="choice">
@@ -50,6 +74,7 @@
       <div id="custom-fleet" hidden>
         <div id="custom-rows"></div>
         <p class="studs">Studs used: <strong id="studs-used">0</strong> / <span class="max-studs"></span></p>
+      </div>
       </div>
       <p id="setup-error" class="error" role="alert"></p>
       <button id="btn-start" class="primary">Next: place ships</button>
@@ -79,6 +104,12 @@
       <h2 id="handoff-title"></h2>
       <p id="handoff-text"></p>
       <button id="btn-handoff" class="primary"></button>
+    </section>
+
+    <!-- Separate-device games: waiting for the other player -->
+    <section id="screen-wait" class="screen handoff" hidden>
+      <h2 id="wait-title"></h2>
+      <p id="wait-text"></p>
     </section>
 
     <!-- 3. Battle -->

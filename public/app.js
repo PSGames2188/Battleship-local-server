@@ -1,5 +1,6 @@
 // Browser screens. All rules live in /shared/game.js and the computer
-// opponent in /shared/ai.js, so the LAN server can reuse both later.
+// opponent in /shared/ai.js. For separate-device games the server runs the
+// same rules and this page only sends placements and shots (see "Online").
 import {
   COLUMNS, ROW_COUNT, COL_COUNT, DEFAULT_FLEET, MAX_STUDS, SHIP_NAMES,
   MIN_SHIP_LENGTH, MAX_SHIP_LENGTH, HORIZONTAL, VERTICAL,
@@ -13,7 +14,7 @@ const HUMAN = 0;
 const COMPUTER = 1;
 
 const state = {
-  mode: 'ai', // 'ai' (vs computer) or 'hotseat' (two players, one device)
+  mode: 'ai', // 'ai' (vs computer), 'hotseat' (two players, one device) or 'online' (separate devices)
   difficulty: 'hard',
   names: ['Player 1', 'Player 2'],
   placingPlayer: 0,
@@ -27,6 +28,7 @@ const state = {
   hover: null, // { row, col }
   game: null,
   busy: false, // computer is thinking, or a hotseat shot is waiting for the handoff
+  online: null, // { code, token, seat, view, es, placingRound, battleRound, pending } in online games
 };
 
 // ---------- Helpers ----------
@@ -106,8 +108,17 @@ function initSetup() {
     radio.addEventListener('change', () => {
       $('ai-options').hidden = checkedValue('game-mode') !== 'ai';
       $('hotseat-options').hidden = checkedValue('game-mode') !== 'hotseat';
+      $('online-options').hidden = checkedValue('game-mode') !== 'online';
+      updateSetupForm();
     });
   }
+  for (const radio of document.querySelectorAll('input[name="online-action"]')) {
+    radio.addEventListener('change', updateSetupForm);
+  }
+  $('join-code').addEventListener('input', (e) => {
+    e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+  });
+  $('online-name').value = localStorage.getItem(NAME_KEY) || '';
   for (const radio of document.querySelectorAll('input[name="fleet-mode"]')) {
     radio.addEventListener('change', () => {
       $('custom-fleet').hidden = fleetMode() !== 'custom';
@@ -122,9 +133,12 @@ function initSetup() {
     renderCustomRows();
   });
   $('btn-start').addEventListener('click', () => {
+    $('setup-error').textContent = '';
+    const joining = checkedValue('game-mode') === 'online' && checkedValue('online-action') === 'join';
     const fleet = fleetMode() === 'custom' ? customFleet() : [...DEFAULT_FLEET];
     const check = validateFleet(fleet);
-    if (!check.ok) { $('setup-error').textContent = check.error; return; }
+    if (!joining && !check.ok) { $('setup-error').textContent = check.error; return; }
+    if (checkedValue('game-mode') === 'online') { startOnlineFromSetup(fleet, joining); return; }
     state.fleet = fleet;
     state.mode = checkedValue('game-mode');
     state.difficulty = checkedValue('difficulty');
@@ -133,6 +147,26 @@ function initSetup() {
     startPlacement(0);
   });
   renderCustomRows();
+  // A shared link like http://server:3000/?join=ABCD fills in the code.
+  const joinCode = new URLSearchParams(location.search).get('join');
+  if (joinCode) {
+    document.querySelector('input[name="game-mode"][value="online"]').checked = true;
+    document.querySelector('input[name="online-action"][value="join"]').checked = true;
+    $('join-code').value = joinCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    $('ai-options').hidden = true;
+    $('online-options').hidden = false;
+    history.replaceState(null, '', location.pathname);
+  }
+  updateSetupForm();
+}
+
+/** Joining uses the host's fleet, so the fleet choice is hidden then. */
+function updateSetupForm() {
+  const online = checkedValue('game-mode') === 'online';
+  const joining = online && checkedValue('online-action') === 'join';
+  $('join-code-field').hidden = !joining;
+  $('fleet-section').hidden = joining;
+  $('btn-start').textContent = joining ? 'Join game' : 'Next: place ships';
 }
 
 // ---------- Handoff (pass-and-play) ----------
@@ -155,6 +189,7 @@ function startPlacement(player) {
   state.placingPlayer = player;
   $('place-title').textContent = state.mode === 'hotseat'
     ? `${state.names[player]}, place your ships` : 'Place your ships';
+  $('place-error').textContent = '';
   state.board = createBoard(state.fleet);
   state.selectedShip = 0;
   state.orientation = HORIZONTAL;
@@ -259,6 +294,7 @@ let enemyCells = [];
 let ownCells = [];
 
 function onPlacementDone() {
+  if (state.mode === 'online') { submitOnlineBoard(); return; }
   state.boards[state.placingPlayer] = state.board;
   if (state.mode === 'ai') {
     state.boards[COMPUTER] = randomPlacement(state.fleet);
@@ -281,6 +317,14 @@ function startBattle() {
   state.game = game;
   state.busy = false;
   state.viewer = 0;
+  buildBattleBoards();
+  $('battle-note').textContent = state.mode === 'ai'
+    ? `Computer opponent: ${state.difficulty === 'easy' ? 'Easy' : 'Hard'}.`
+    : 'Pass-and-play: hand the device over when prompted.';
+  showTurn();
+}
+
+function buildBattleBoards() {
   enemyCells = buildGrid($('enemy-board'), (btn, row, col) => {
     btn.addEventListener('click', () => onFire(row, col));
   });
@@ -288,15 +332,12 @@ function startBattle() {
   $('log').innerHTML = '';
   $('btn-again').hidden = true;
   $('btn-pass').hidden = true;
-  $('battle-note').textContent = state.mode === 'ai'
-    ? `Computer opponent: ${state.difficulty === 'easy' ? 'Easy' : 'Hard'}.`
-    : 'Pass-and-play: hand the device over when prompted.';
-  showTurn();
 }
 
 /** Who a player is called in messages: "You"/"The computer", or their name. */
 function nameOf(player) {
   if (state.mode === 'ai') return player === HUMAN ? 'You' : 'The computer';
+  if (state.mode === 'online') return player === state.online.seat ? 'You' : state.online.view.names[player];
   return state.names[player];
 }
 
@@ -344,6 +385,7 @@ function onFire(row, col) {
   const shooter = state.viewer;
   if (state.busy || game.phase !== 'playing' || game.currentPlayer !== shooter) return;
   if (shotAt(game.boards[1 - shooter], row, col)) return;
+  if (state.mode === 'online') { fireOnline(row, col); return; }
   const out = fire(game, shooter, row, col);
   state.game = out.game;
   const text = describeShot(out);
@@ -376,19 +418,25 @@ function computerTurn() {
   showTurn();
 }
 
+/** Ids of sunk ships, for a full board or for the opponent's public view of one. */
+function sunkIds(board) {
+  const sunk = board.ships ? board.ships.filter((s) => s.hits >= s.cells.length) : board.sunkShips;
+  return new Set(sunk.map((s) => s.id));
+}
+
 function paintBoard(cells, board, { revealShips }) {
   const last = state.game.log[state.game.log.length - 1];
+  const sunk = sunkIds(board);
   for (let r = 0; r < ROW_COUNT; r++) {
     for (let c = 0; c < COL_COUNT; c++) cells[r][c].className = 'cell';
   }
-  if (revealShips) {
+  if (revealShips && board.ships) {
     for (const ship of board.ships) for (const c of ship.cells) cells[c.row][c.col].classList.add('ship');
   }
   for (const shot of board.shots) {
     const btn = cells[shot.row][shot.col];
     if (shot.result === 'miss') { btn.classList.add('miss'); continue; }
-    const ship = board.ships.find((s) => s.id === shot.shipId);
-    btn.classList.add(ship.hits >= ship.cells.length ? 'sunk' : 'hit');
+    btn.classList.add(sunk.has(shot.shipId) ? 'sunk' : 'hit');
   }
   if (last && board === state.game.boards[1 - last.player]) {
     cells[last.row][last.col].classList.add('last');
@@ -397,11 +445,11 @@ function paintBoard(cells, board, { revealShips }) {
 
 function renderFleetStatus(el, board) {
   el.innerHTML = '';
+  const sunk = sunkIds(board);
   for (const spec of board.fleet) {
-    const ship = board.ships.find((s) => s.id === spec.id);
     const li = document.createElement('li');
     li.textContent = `${spec.name} (${spec.length})`;
-    if (ship.hits >= ship.cells.length) li.className = 'sunk';
+    if (sunk.has(spec.id)) li.className = 'sunk';
     el.appendChild(li);
   }
 }
@@ -435,8 +483,282 @@ function finish(winner) {
   $('btn-again').hidden = false;
 }
 
-$('btn-again').addEventListener('click', () => show('setup'));
+$('btn-again').addEventListener('click', () => {
+  if (state.mode === 'online') requestRematch();
+  else show('setup');
+});
+
+// ---------- Online (separate devices) ----------
+// The server holds the real game. This page sends placements and shots, and
+// redraws whenever the server pushes a new view over Server-Sent Events.
+
+const SESSION_KEY = 'battleship-online';
+const NAME_KEY = 'battleship-name';
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: res.status });
+  return data;
+}
+
+async function startOnlineFromSetup(fleet, joining) {
+  const name = $('online-name').value.trim();
+  localStorage.setItem(NAME_KEY, name);
+  const btn = $('btn-start');
+  btn.disabled = true;
+  try {
+    let session;
+    if (joining) {
+      const code = $('join-code').value.trim().toUpperCase();
+      if (!/^[A-Z]{4}$/.test(code)) throw new Error('Enter the 4-letter code from your friend\'s screen.');
+      session = await api(`/api/games/${code}/join`, { name });
+    } else {
+      session = await api('/api/games', { name, fleet });
+    }
+    startOnline(session);
+  } catch (err) {
+    $('setup-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function startOnline({ code, token, seat }) {
+  state.mode = 'online';
+  state.online = { code, token, seat, view: null, es: null, placingRound: 0, battleRound: 0, pending: false, connected: false };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ code, token, seat }));
+  $('wait-title').textContent = 'Connecting…';
+  $('wait-text').textContent = '';
+  show('wait');
+  connectEvents();
+}
+
+function connectEvents() {
+  const o = state.online;
+  if (!o) return;
+  o.es?.close();
+  const es = new EventSource(`/api/games/${o.code}/events?token=${encodeURIComponent(o.token)}`);
+  o.es = es;
+  es.addEventListener('state', (e) => {
+    if (state.online !== o) return;
+    o.connected = true;
+    onOnlineState(JSON.parse(e.data));
+  });
+  es.onerror = () => {
+    if (state.online !== o || o.es !== es) return;
+    o.connected = false;
+    if (o.view) renderOnlineBar(o.view);
+    // The browser retries by itself after a dropped connection, but gives up
+    // if the server answers with an error, e.g. the game no longer exists.
+    if (es.readyState === EventSource.CLOSED) checkGameStillThere(o, es);
+  };
+}
+
+async function checkGameStillThere(o, es) {
+  try {
+    const res = await fetch(`/api/games/${o.code}/state?token=${encodeURIComponent(o.token)}`);
+    if (res.status === 404 || res.status === 403) {
+      endOnline('That game has ended. The server may have restarted. Start a new one below.');
+      return;
+    }
+  } catch { /* server unreachable: keep trying */ }
+  setTimeout(() => { if (state.online === o && o.es === es) connectEvents(); }, 3000);
+}
+
+// Phones drop connections in the background; reconnect when the page is back.
+document.addEventListener('visibilitychange', () => {
+  const o = state.online;
+  if (document.visibilityState === 'visible' && o && (!o.es || o.es.readyState === EventSource.CLOSED)) connectEvents();
+});
+
+function endOnline(message = '') {
+  const o = state.online;
+  o?.es?.close();
+  state.online = null;
+  state.mode = 'ai';
+  localStorage.removeItem(SESSION_KEY);
+  $('online-bar').hidden = true;
+  document.title = 'Battleship';
+  $('setup-error').textContent = message;
+  show('setup');
+}
+
+$('btn-leave').addEventListener('click', async () => {
+  const o = state.online;
+  if (!o) return;
+  const playing = o.view && o.view.phase !== 'over' && o.view.opponent.joined && !o.view.opponent.left;
+  if (playing && !window.confirm('Leave this game? Your opponent will be told you left.')) return;
+  try { await api(`/api/games/${o.code}/leave`, { token: o.token }); } catch { /* leaving anyway */ }
+  endOnline();
+});
+
+function opponentName(view) {
+  return view.opponent.joined ? view.names[1 - view.seat] : 'your friend';
+}
+
+function renderOnlineBar(view) {
+  const o = state.online;
+  const bar = $('online-info');
+  bar.textContent = '';
+  const add = (text, cls) => bar.appendChild(Object.assign(document.createElement('span'), { textContent: text, className: cls || '' }));
+  const opp = opponentName(view);
+  if (!view.opponent.joined) {
+    add('Game code ');
+    add(view.code, 'code');
+    bar.appendChild(document.createElement('br'));
+    add('Give your friend this code, or send them ', 'muted');
+    const link = `${location.origin}/?join=${view.code}`;
+    bar.appendChild(Object.assign(document.createElement('a'), { href: link, textContent: link }));
+  } else {
+    add(`Game ${view.code} · You vs ${opp} `);
+    if (view.opponent.left) add(`· ${opp} left the game`, 'warn');
+    else if (!view.opponent.connected) add(`· ${opp} is offline, waiting for them to come back`, 'warn');
+  }
+  if (!o.connected) {
+    bar.appendChild(document.createElement('br'));
+    add('Lost connection to the server. Reconnecting…', 'warn');
+  }
+  $('online-bar').hidden = false;
+}
+
+function showWait(title, text) {
+  $('wait-title').textContent = title;
+  $('wait-text').textContent = text;
+  show('wait');
+}
+
+function onOnlineState(view) {
+  const o = state.online;
+  if (o.view && view.version < o.view.version) return; // an older update arrived late
+  o.view = view;
+  state.names = view.names;
+  renderOnlineBar(view);
+  const opp = opponentName(view);
+
+  if (view.opponent.left && view.phase !== 'over') {
+    showWait(`${opp} left the game`, 'Tap "Leave game" to go back and start a new one.');
+    return;
+  }
+  if (view.phase === 'placement') {
+    document.title = 'Battleship';
+    if (!view.ready) {
+      if (o.placingRound !== view.round) {
+        o.placingRound = view.round;
+        state.fleet = view.fleet;
+        startPlacement(view.seat);
+      }
+      return;
+    }
+    if (!view.opponent.joined) showWait('Waiting for your friend to join', 'Your ships are in place. The battle starts when your friend joins and places theirs.');
+    else showWait(`Waiting for ${opp}`, `Your ships are in place. ${opp} is still placing theirs.`);
+    return;
+  }
+  syncOnlineBattle(view);
+}
+
+async function submitOnlineBoard() {
+  const o = state.online;
+  const btn = $('btn-ready');
+  btn.disabled = true;
+  $('place-error').textContent = '';
+  try {
+    const ships = state.board.ships.map(({ id, row, col, orientation }) => ({ id, row, col, orientation }));
+    const { view } = await api(`/api/games/${o.code}/board`, { token: o.token, ships });
+    if (state.online === o) onOnlineState(view);
+  } catch (err) {
+    $('place-error').textContent = err.message;
+    btn.disabled = false;
+  }
+}
+
+function syncOnlineBattle(view) {
+  const o = state.online;
+  const me = view.seat;
+  const opp = opponentName(view);
+  if (o.battleRound !== view.round) {
+    o.battleRound = view.round;
+    buildBattleBoards();
+    $('battle-note').textContent = 'Playing on separate devices. Shots appear on both screens.';
+  }
+  const boards = [];
+  boards[me] = view.myBoard;
+  boards[1 - me] = view.enemyBoard;
+  state.game = { phase: view.phase, log: view.log, boards, currentPlayer: view.currentPlayer, winner: view.winner };
+  state.viewer = me;
+  const myTurn = view.phase === 'playing' && view.currentPlayer === me;
+  state.busy = o.pending || !myTurn;
+  $('enemy-title').textContent = `${opp}'s waters`;
+  $('own-title').textContent = 'Your fleet';
+
+  $('log').innerHTML = '';
+  for (const entry of view.log) addLog(describeShot(entry));
+
+  const last = view.log[view.log.length - 1];
+  const lead = last ? `${describeShot(last)} ` : '';
+  const again = $('btn-again');
+  if (view.phase === 'over') {
+    const shots = view.log.filter((e) => e.player === view.winner).length;
+    if (view.winner === me) setStatus(`You win! You sank ${opp}'s whole fleet in ${shots} shots.`, 'win');
+    else setStatus(`${opp} wins. They sank your whole fleet in ${shots} shots.`, 'lose');
+    again.hidden = view.opponent.left;
+    again.disabled = view.wantsRematch;
+    again.textContent = view.wantsRematch ? `Waiting for ${opp} to accept…`
+      : view.opponent.wantsRematch ? `${opp} wants a rematch: play again` : 'Rematch';
+    $('battle-note').textContent = view.opponent.left ? `${opp} left, so there is no rematch this time.` : '';
+    document.title = 'Battleship';
+  } else {
+    again.hidden = true;
+    setStatus(myTurn ? `${lead}Your turn: pick a square in enemy waters.` : `${lead}Waiting for ${opp} to fire…`);
+    document.title = myTurn ? 'Your turn! · Battleship' : 'Battleship';
+  }
+  show('battle');
+  renderBattle();
+}
+
+async function fireOnline(row, col) {
+  const o = state.online;
+  o.pending = true;
+  state.busy = true;
+  renderBattle();
+  let error = null;
+  let view = o.view;
+  try {
+    ({ view } = await api(`/api/games/${o.code}/fire`, { token: o.token, row, col }));
+  } catch (err) {
+    error = err.message;
+  }
+  o.pending = false;
+  if (state.online !== o || !o.view) return;
+  onOnlineState(view.version >= o.view.version ? view : o.view);
+  if (error) setStatus(error, 'lose');
+}
+
+async function requestRematch() {
+  const o = state.online;
+  $('btn-again').disabled = true;
+  try {
+    const { view } = await api(`/api/games/${o.code}/rematch`, { token: o.token });
+    if (state.online === o) onOnlineState(view);
+  } catch (err) {
+    setStatus(err.message, 'lose');
+    $('btn-again').disabled = false;
+  }
+}
+
+/** After a refresh, go straight back into an online game that is still running. */
+function resumeOnline() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (saved?.code && saved?.token) { startOnline(saved); return true; }
+  } catch { /* ignore a broken saved session */ }
+  return false;
+}
 
 initSetup();
 initPlacement();
-show('setup');
+if (!resumeOnline()) show('setup');

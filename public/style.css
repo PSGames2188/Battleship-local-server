@@ -16,6 +16,7 @@
   background: var(--bg);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; }
 header { padding: 0.75rem 1rem; background: var(--panel); }
 h1 { margin: 0; font-size: 1.4rem; letter-spacing: 0.05em; }
@@ -109,3 +110,14 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
   main { padding: 0.6rem; }
   .board.small { max-width: 100%; }
 }
+
+/* Separate-device games */
+.online-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem;
+  background: var(--panel); border-radius: 8px; padding: 0.5rem 0.75rem; margin-bottom: 1rem; font-size: 0.95rem;
+}
+.online-bar .code { font-size: 1.3rem; letter-spacing: 0.15em; color: #ffd447; }
+.online-bar .muted { color: var(--muted); }
+.online-bar .warn { color: #ffb347; }
+.online-bar a { color: var(--miss); word-break: break-all; }
+#join-code { text-transform: uppercase; letter-spacing: 0.15em; width: 6rem; }
