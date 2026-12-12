@@ -1,0 +1,9 @@
+services:
+  battleship:
+    build: .
+    image: battleship-local-server:latest
+    container_name: battleship
+    restart: unless-stopped
+    ports:
+      # Change the left-hand number to use a different port on your server.
+      - "3000:3000"
