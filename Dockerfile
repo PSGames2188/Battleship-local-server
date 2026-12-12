@@ -4,8 +4,9 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 
-# No npm dependencies yet, so only the app files are copied.
+# No npm dependencies, so only the app files are copied.
 COPY package.json server.js ./
+COPY server ./server
 COPY shared ./shared
 COPY public ./public
 
