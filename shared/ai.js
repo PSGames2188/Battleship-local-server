@@ -5,6 +5,7 @@
 // It never peeks at where the unsunk ships are.
 
 import { ROW_COUNT, COL_COUNT, HORIZONTAL, VERTICAL, shipCells, inBounds } from './game.js';
+import { specialCells, intelRemaining, SPECIAL_KINDS } from './specials.js';
 
 export const DIFFICULTIES = ['easy', 'hard'];
 
@@ -70,6 +71,7 @@ function easyShot(view, rng) {
  */
 export function probabilityMap(view) {
   const { shot, misses, sunkCells, openHits, remaining } = readView(view);
+  const { blocked, boost } = readIntel(view, shot, remaining, openHits);
   const openHitKeys = new Set(openHits.map((h) => key(h.row, h.col)));
   const targeting = openHitKeys.size > 0;
   const scores = new Array(ROW_COUNT * COL_COUNT).fill(0);
@@ -84,7 +86,7 @@ export function probabilityMap(view) {
           for (const c of cells) {
             if (!inBounds(c.row, c.col)) { fits = false; break; }
             const k = key(c.row, c.col);
-            if (misses.has(k) || sunkCells.has(k)) { fits = false; break; }
+            if (misses.has(k) || sunkCells.has(k) || blocked.has(k)) { fits = false; break; }
             if (openHitKeys.has(k)) hitsCovered++;
           }
           if (!fits) continue;
@@ -98,7 +100,132 @@ export function probabilityMap(view) {
       }
     }
   }
+  if (boost) for (let k = 0; k < scores.length; k++) scores[k] *= boost[k];
   return { scores, targeting, remaining, shot };
+}
+
+/**
+ * Enhanced games: turns the answers to the AI's own scans into squares that
+ * must be empty (`blocked`) and score multipliers (`boost`). Standard games
+ * have no intel, so nothing changes for them.
+ */
+function readIntel(view, shot, remaining, openHits) {
+  const blocked = new Set();
+  if (!view.intel?.length) return { blocked, boost: null };
+  const boost = new Array(ROW_COUNT * COL_COUNT).fill(1);
+  const untriedCount = ROW_COUNT * COL_COUNT - shot.size;
+  const hiddenLeft = remaining.reduce((a, b) => a + b, 0) - openHits.length;
+  const baseline = untriedCount > 0 ? Math.max(hiddenLeft, 1) / untriedCount : 1;
+  for (const intel of view.intel) {
+    if (intel.kind === 'sonar') {
+      const d = intel.value;
+      if (d < 0) continue;
+      for (let row = 0; row < ROW_COUNT; row++) {
+        for (let col = 0; col < COL_COUNT; col++) {
+          const k = key(row, col);
+          if (shot.has(k)) continue;
+          const dist = Math.abs(row - intel.target.row) + Math.abs(col - intel.target.col);
+          if (dist < d) blocked.add(k); // nothing hidden was closer than d
+          else if (dist === d) boost[k] *= d === 0 ? 50 : 3;
+        }
+      }
+      continue;
+    }
+    const left = intelRemaining(view, intel);
+    const cells = specialCells(intel.kind, intel.target).map((c) => key(c.row, c.col)).filter((k) => !shot.has(k));
+    if (!cells.length) continue;
+    if (left === 0) { for (const k of cells) blocked.add(k); continue; }
+    const factor = Math.min(Math.max(left / cells.length / baseline, 1), 6);
+    for (const k of cells) boost[k] *= factor;
+  }
+  return { blocked, boost };
+}
+
+function sumScores(scores, shot, cells) {
+  let total = 0;
+  let open = 0;
+  for (const c of cells) {
+    const k = key(c.row, c.col);
+    if (!shot.has(k)) { total += scores[k]; open++; }
+  }
+  return { total, open };
+}
+
+/**
+ * Enhanced games: decides whether the computer uses a special action this
+ * turn instead of firing. `left` is { radar, flyover, sonar } uses remaining.
+ * Returns null (fire as normal) or { kind, target }.
+ * Hard scans while it has no leads: radar early on the most promising 3×3,
+ * the flyover a bit later on the most promising line, and sonar once only
+ * one or two ships are left. Easy now and then uses one at random.
+ */
+export function chooseSpecial(view, left, difficulty = 'hard', rng = Math.random) {
+  const available = SPECIAL_KINDS.filter((k) => (left?.[k] ?? 0) > 0);
+  if (!available.length) return null;
+  if (difficulty === 'easy') {
+    if (rng() >= 0.1) return null;
+    const kind = pick(available, rng);
+    if (kind === 'flyover') {
+      const line = rng() < 0.5 ? 'row' : 'col';
+      return { kind, target: { line, index: Math.floor(rng() * (line === 'row' ? ROW_COUNT : COL_COUNT)) } };
+    }
+    return { kind, target: { row: Math.floor(rng() * ROW_COUNT), col: Math.floor(rng() * COL_COUNT) } };
+  }
+
+  const { scores, targeting, remaining, shot } = probabilityMap(view);
+  if (targeting || !remaining.length) return null;
+  const shotsTaken = view.shots.length;
+  const best = (options) => {
+    let top = [];
+    let bestTotal = 0;
+    for (const o of options) {
+      if (o.total > bestTotal) { bestTotal = o.total; top = [o]; } else if (o.total === bestTotal && bestTotal > 0) top.push(o);
+    }
+    return top.length ? pick(top, rng) : null;
+  };
+
+  if (available.includes('radar') && shotsTaken >= 3) {
+    const options = [];
+    for (let row = 1; row < ROW_COUNT - 1; row++) {
+      for (let col = 1; col < COL_COUNT - 1; col++) {
+        const target = { row, col };
+        const { total, open } = sumScores(scores, shot, specialCells('radar', target));
+        if (open >= 6) options.push({ target, total });
+      }
+    }
+    const choice = best(options);
+    if (choice) return { kind: 'radar', target: choice.target };
+  }
+  if (available.includes('flyover') && shotsTaken >= 12) {
+    const options = [];
+    for (const [line, count] of [['row', ROW_COUNT], ['col', COL_COUNT]]) {
+      for (let index = 0; index < count; index++) {
+        const target = { line, index };
+        const { total, open } = sumScores(scores, shot, specialCells('flyover', target));
+        if (open >= 5) options.push({ target, total });
+      }
+    }
+    const choice = best(options);
+    if (choice) return { kind: 'flyover', target: choice.target };
+  }
+  if (available.includes('sonar') && remaining.length <= 2) {
+    const options = [];
+    for (let row = 0; row < ROW_COUNT; row++) {
+      for (let col = 0; col < COL_COUNT; col++) {
+        if (shot.has(key(row, col))) continue;
+        let total = 0;
+        for (let r = 0; r < ROW_COUNT; r++) {
+          for (let c = 0; c < COL_COUNT; c++) {
+            if (Math.abs(r - row) + Math.abs(c - col) <= 2) total += scores[key(r, c)];
+          }
+        }
+        options.push({ target: { row, col }, total });
+      }
+    }
+    const choice = best(options);
+    if (choice) return { kind: 'sonar', target: choice.target };
+  }
+  return null;
 }
 
 /**

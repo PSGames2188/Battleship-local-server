@@ -214,3 +214,36 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   .dock-ship span { width: 0.95rem; height: 0.95rem; }
 }
 .board .cell.ship.selected { outline: none; }
+
+/* ---------- Enhanced game: special actions ---------- */
+.variant-panel { background: var(--panel); border-radius: 8px; padding: 0.75rem 1rem 0.5rem; margin-bottom: 1.5rem; }
+.variant-panel h2 { font-size: 1.1rem; margin-bottom: 0.25rem; }
+.specials { background: var(--panel); border-radius: 8px; padding: 0.5rem 0.75rem; margin-top: 0.5rem; max-width: 480px; }
+.specials h3 { margin-top: 0.2rem; }
+.specials h3 .hint { font-weight: normal; margin-left: 0.4rem; }
+.specials button.armed { background: #8a6a12; border-color: #ffd447; }
+.line-toggle { align-items: center; margin-top: 0.5rem; }
+.line-toggle button { padding: 0.25rem 0.7rem; }
+.specials .hint { margin: 0.4rem 0; }
+.specials .hint:empty { display: none; }
+.intel-list { list-style: none; padding: 0; margin: 0.3rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.intel-list li { margin: 0.15rem 0; }
+.intel-list li::before { content: "◎ "; color: #ffd447; }
+/* Scan results on enemy waters */
+.board .cell.intel-found { background: #6b5a1e; }
+.board .cell.intel-ring { box-shadow: 0 0 0 2px #e0b23a inset; }
+.board .cell.intel-clear {
+  background: repeating-linear-gradient(45deg, #163b58 0 4px, #10304a 4px 8px);
+}
+.board .cell[data-intel]::after {
+  content: attr(data-intel); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 0.85em; color: #ffd447; text-shadow: 0 0 3px #000;
+}
+.board .label[data-intel]::after {
+  content: attr(data-intel); margin-left: 2px; font-weight: 700; color: #ffd447;
+}
+/* Picking where to aim a special action */
+.board.aiming .cell:not(:disabled) { cursor: crosshair; }
+.board .cell.aim { outline: 2px solid #ffd447; outline-offset: -2px; filter: brightness(1.35); }
+/* Your own board: where the opponent has scanned */
+.board .cell.scanned { outline: 1px dashed #e0b23a; outline-offset: -2px; }

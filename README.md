@@ -26,6 +26,20 @@ The first screen asks **Who are you playing?**
 
 For games on two devices the server keeps the real game, so neither device ever sees the other player's ships. If a page is refreshed or a phone drops off Wi-Fi, it rejoins the game by itself.
 
+## Standard or Enhanced
+
+The first screen also asks for the **Game type**. It applies to every way to play (vs the computer, pass-and-play and two devices). For two-device games the player who starts the game picks it.
+
+- **Standard** is classic Battleship: one shot a turn, exactly as above.
+- **Enhanced** gives each player three special actions to help find ships. Each one can be used once per game, and using it takes your whole turn (you don't fire that turn).
+  - **Radar scan.** Pick a 3×3 square. You're told how many hidden ship sections are in it.
+  - **Air flyover.** Pick a whole row or column. You're told how many hidden ship sections lie under the flight path.
+  - **Sonar ping.** Pick one square. You're told how many steps away (across and down, no diagonals) the nearest hidden ship section is. 0 means "Contact!": a ship is right there.
+
+  Scans count only ship sections that haven't been hit yet. A scan isn't a shot, so you can still fire at the squares it covered. Results are shaded on enemy waters: amber where ships were found, striped where the water is proven empty, with the number in the middle of the radar square, beside the flyover's row or column letter, or on the sonar square. A list under the board keeps every result. Your opponent sees which action you used and where, but not what it found. On your own board, a dashed outline shows where your opponent has scanned.
+
+  The computer uses its actions too. Hard scans while it has no leads and uses the results to aim; Easy uses them now and then at random. In two-device games the server works out every answer from the hidden board and sends back only the number, so no ship positions leak.
+
 ## Placing your ships
 
 - Drag a ship from your fleet onto the board. You can grab it anywhere on its row in the fleet list, and on a phone one touch is enough to start dragging. Drag a placed ship off the board to put it back.
@@ -119,6 +133,7 @@ Tips:
 ## What's where
 
 - `shared/game.js`: all the game rules. It runs in the browser and on the server.
+- `shared/specials.js`: the Enhanced game's special actions.
 - `shared/ai.js`: the computer opponent (Easy and Hard).
 - `public/`: the browser game screens.
 - `server/`: the web server and the two-device game rooms (`rooms.js`).

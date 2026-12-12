@@ -6,6 +6,12 @@ import {
   DEFAULT_FLEET, validateFleet, createBoard, placeShip, isFleetPlaced,
   createGame, setPlayerBoard, fire, publicView,
 } from '../shared/game.js';
+import { ENHANCED, makeEnhanced, useSpecial } from '../shared/specials.js';
+
+function newGame(fleet, variant) {
+  const game = createGame({ fleet });
+  return variant === ENHANCED ? makeEnhanced(game) : game;
+}
 
 // No I, O, 0 or 1, so codes are easy to read out loud.
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -46,7 +52,7 @@ export class RoomStore {
   }
 
   /** Player 1 starts a game. Returns { code, token, seat }. */
-  create({ name, fleet = DEFAULT_FLEET } = {}) {
+  create({ name, fleet = DEFAULT_FLEET, variant } = {}) {
     this.sweep();
     if (this.rooms.size >= MAX_ROOMS) throw new GameError('The server has too many games open. Try again later.', 503);
     const check = validateFleet(fleet);
@@ -56,7 +62,7 @@ export class RoomStore {
       code,
       round: 1,
       version: 1, // goes up on every change, so pages can ignore out-of-date views
-      game: createGame({ fleet }),
+      game: newGame(fleet, variant),
       players: [
         { name: cleanName(name, 'Player 1'), token: randomUUID(), connections: 0, left: false },
         null,
@@ -118,13 +124,25 @@ export class RoomStore {
     room.version += 1;
   }
 
+  /** Enhanced games: a player uses a scouting action instead of firing. */
+  special(room, seat, kind, target) {
+    if (!room.players[1]) throw new GameError('Wait for your opponent to join.');
+    try {
+      room.game = useSpecial(room.game, seat, String(kind ?? ''), target).game;
+    } catch (err) {
+      throw new GameError(err.message);
+    }
+    room.touched = this.now();
+    room.version += 1;
+  }
+
   /** Both players must ask before a new round starts with the same fleet. */
   rematch(room, seat) {
     if (room.game.phase !== 'over') throw new GameError('The game is not over yet.');
     room.rematch[seat] = true;
     if (room.rematch[0] && room.rematch[1]) {
       const loser = 1 - room.game.winner;
-      room.game = { ...createGame({ fleet: room.game.fleet }), currentPlayer: loser }; // loser goes first
+      room.game = { ...newGame(room.game.fleet, room.game.variant), currentPlayer: loser }; // loser goes first
       room.rematch = [false, false];
       room.round += 1;
     }
@@ -172,6 +190,9 @@ export function viewFor(room, seat) {
     },
     wantsRematch: room.rematch[seat],
     phase: game.phase,
+    variant: game.variant || 'standard',
+    // Enhanced games: special actions each player has left (not secret).
+    specials: game.specials || null,
     fleet: game.fleet,
     ready: game.ready[seat],
     currentPlayer: game.currentPlayer,
