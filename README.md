@@ -28,11 +28,14 @@ For games on two devices the server keeps the real game, so neither device ever 
 
 ## Placing your ships
 
-- Drag a ship from your fleet onto the board. Drag it off the board to put it back.
-- Tap a placed ship, or press **R**, to turn it between across and down.
+- Drag a ship from your fleet onto the board. You can grab it anywhere on its row in the fleet list, and on a phone one touch is enough to start dragging. Drag a placed ship off the board to put it back.
+- While you drag, the ship turns green where it fits and red where it doesn't.
+- Tap a placed ship, or press **R**, to turn it between across and down. The selected ship has a gold outline.
 - **Random** places the whole fleet for you, and **Clear** starts again.
 
-Ships are drawn with ship graphics on the board.
+## How the ships look
+
+Ships are drawn as small warships with a pointed bow, gun turrets and a bridge at the stern. A hit leaves a red mark on the ship, and a sunk ship turns into a dark wreck. You can't see enemy ships until you sink them; then the whole wreck shows on their board.
 
 ## Run it on your own computer
 
