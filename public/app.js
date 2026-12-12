@@ -115,10 +115,17 @@ function initSetup() {
   for (const radio of document.querySelectorAll('input[name="online-action"]')) {
     radio.addEventListener('change', updateSetupForm);
   }
-  $('join-code').addEventListener('input', (e) => {
-    e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+  for (const id of ['join-code', 'quick-code']) {
+    $(id).addEventListener('input', (e) => {
+      e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+    });
+  }
+  $('online-name').value = $('quick-name').value = localStorage.getItem(NAME_KEY) || '';
+  $('quick-join').addEventListener('submit', (e) => {
+    e.preventDefault();
+    $('quick-error').textContent = '';
+    joinOnline($('quick-code').value, $('quick-name').value, $('btn-quick-join'), $('quick-error'));
   });
-  $('online-name').value = localStorage.getItem(NAME_KEY) || '';
   for (const radio of document.querySelectorAll('input[name="fleet-mode"]')) {
     radio.addEventListener('change', () => {
       $('custom-fleet').hidden = fleetMode() !== 'custom';
@@ -152,7 +159,7 @@ function initSetup() {
   if (joinCode) {
     document.querySelector('input[name="game-mode"][value="online"]').checked = true;
     document.querySelector('input[name="online-action"][value="join"]').checked = true;
-    $('join-code').value = joinCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    $('join-code').value = $('quick-code').value = joinCode.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
     $('ai-options').hidden = true;
     $('online-options').hidden = false;
     history.replaceState(null, '', location.pathname);
@@ -507,22 +514,32 @@ async function api(path, body) {
 }
 
 async function startOnlineFromSetup(fleet, joining) {
-  const name = $('online-name').value.trim();
-  localStorage.setItem(NAME_KEY, name);
+  const name = $('online-name').value;
+  if (joining) { joinOnline($('join-code').value, name, $('btn-start'), $('setup-error')); return; }
+  localStorage.setItem(NAME_KEY, name.trim());
   const btn = $('btn-start');
   btn.disabled = true;
   try {
-    let session;
-    if (joining) {
-      const code = $('join-code').value.trim().toUpperCase();
-      if (!/^[A-Z]{4}$/.test(code)) throw new Error('Enter the 4-letter code from your friend\'s screen.');
-      session = await api(`/api/games/${code}/join`, { name });
-    } else {
-      session = await api('/api/games', { name, fleet });
-    }
-    startOnline(session);
+    startOnline(await api('/api/games', { name: name.trim(), fleet }));
   } catch (err) {
     $('setup-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/** Joins a friend's game by code. Used by the quick-join box and the full setup form. */
+async function joinOnline(rawCode, rawName, btn, errorEl) {
+  const name = rawName.trim();
+  const code = rawCode.trim().toUpperCase();
+  localStorage.setItem(NAME_KEY, name);
+  $('online-name').value = $('quick-name').value = name;
+  if (!/^[A-Z]{4}$/.test(code)) { errorEl.textContent = 'Enter the 4-letter code from your friend\'s screen.'; return; }
+  btn.disabled = true;
+  try {
+    startOnline(await api(`/api/games/${code}/join`, { name }));
+  } catch (err) {
+    errorEl.textContent = err.message;
   } finally {
     btn.disabled = false;
   }

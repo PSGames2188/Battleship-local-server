@@ -120,4 +120,16 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
 .online-bar .muted { color: var(--muted); }
 .online-bar .warn { color: #ffb347; }
 .online-bar a { color: var(--miss); word-break: break-all; }
-#join-code { text-transform: uppercase; letter-spacing: 0.15em; width: 6rem; }
+#join-code, #quick-code { text-transform: uppercase; letter-spacing: 0.15em; width: 6rem; }
+
+.quick-join { background: var(--panel); border-radius: 8px; padding: 0.75rem 1rem 0.25rem; margin-bottom: 1.5rem; }
+.quick-join h2 { font-size: 1.1rem; margin-bottom: 0.5rem; }
+.quick-join-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.quick-join-row input {
+  font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid #2c5577; border-radius: 6px; padding: 0.45rem 0.6rem; width: 10rem;
+}
+#quick-code { width: 6rem; }
+.quick-join-row button.primary { margin-top: 0; }
+.quick-join .error { margin: 0.3rem 0 0.4rem; min-height: 0; }
+.quick-join .error:empty { margin: 0 0 0.5rem; }
