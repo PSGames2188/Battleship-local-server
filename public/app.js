@@ -8,10 +8,12 @@ import {
   isFleetPlaced, randomPlacement, shipCells, shotAt, createGame, setPlayerBoard, fire, publicView,
 } from '/shared/game.js';
 import { chooseShot } from '/shared/ai.js';
+import { play, playShot, bindMuteButton } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const HUMAN = 0;
 const COMPUTER = 1;
+const RESULT_DELAY = 1.1; // seconds from a winning shot to the win/lose tune
 
 const state = {
   mode: 'ai', // 'ai' (vs computer), 'hotseat' (two players, one device) or 'online' (separate devices)
@@ -316,6 +318,7 @@ function onDragEnd(e) {
     const check = canPlace(state.board, d.shipId, d.anchor.row, d.anchor.col, d.orientation);
     if (check.ok) {
       state.board = placeShip(state.board, d.shipId, d.anchor.row, d.anchor.col, d.orientation);
+      play('place');
       state.selectedShip = d.shipId;
       state.orientation = d.orientation;
     } else {
@@ -387,6 +390,7 @@ function onCellClick(e, row, col) {
   const check = canPlace(state.board, id, row, col, state.orientation);
   if (!check.ok) { $('place-error').textContent = check.error; return; }
   state.board = placeShip(state.board, id, row, col, state.orientation);
+  play('place');
   state.selectedShip = nextUnplaced(id + 1);
   renderPlacement();
 }
@@ -410,6 +414,7 @@ function rotatePlaced(ship) {
     if (canPlace(state.board, ship.id, row, col, o).ok) {
       state.board = placeShip(state.board, ship.id, row, col, o);
       state.orientation = o;
+      play('rotate');
       renderPlacement();
       return;
     }
@@ -419,10 +424,11 @@ function rotatePlaced(ship) {
 }
 
 function rotate() {
-  if (drag?.moved) { drag.orientation = flip(drag.orientation); updateDrag(); return; }
+  if (drag?.moved) { drag.orientation = flip(drag.orientation); play('rotate'); updateDrag(); return; }
   const ship = placedShip(state.selectedShip);
   if (ship) { rotatePlaced(ship); return; }
   state.orientation = flip(state.orientation);
+  play('rotate');
   renderPlacement();
 }
 
@@ -518,6 +524,7 @@ function initPlacement() {
   $('btn-random').addEventListener('click', () => {
     cancelDrag();
     state.board = randomPlacement(state.fleet);
+    play('place');
     state.selectedShip = null;
     $('place-error').textContent = '';
     renderPlacement();
@@ -631,6 +638,7 @@ function onFire(row, col) {
   if (shotAt(game.boards[1 - shooter], row, col)) return;
   if (state.mode === 'online') { fireOnline(row, col); return; }
   const out = fire(game, shooter, row, col);
+  playShot(out.result);
   state.game = out.game;
   const text = describeShot(out);
   addLog(text);
@@ -656,6 +664,7 @@ function computerTurn() {
   const { game } = state;
   const { row, col } = chooseShot(publicView(game.boards[HUMAN]), state.difficulty);
   const out = fire(game, COMPUTER, row, col);
+  playShot(out.result);
   state.game = out.game;
   addLog(describeShot(out));
   if (out.won) { renderBattle(); finish(COMPUTER); return; }
@@ -718,6 +727,7 @@ function renderBattle() {
 
 function finish(winner) {
   const shots = state.game.log.filter((e) => e.player === winner).length;
+  play(state.mode === 'ai' && winner === COMPUTER ? 'lose' : 'win', RESULT_DELAY);
   if (state.mode === 'ai') {
     if (winner === HUMAN) setStatus(`You win! You sank the whole enemy fleet in ${shots} shots.`, 'win');
     else setStatus(`You lose. The computer sank your whole fleet in ${shots} shots.`, 'lose');
@@ -728,6 +738,8 @@ function finish(winner) {
   renderBattle();
   $('btn-again').hidden = false;
 }
+
+bindMuteButton($('btn-sound'));
 
 $('btn-again').addEventListener('click', () => {
   if (state.mode === 'online') requestRematch();
@@ -938,6 +950,7 @@ function syncOnlineBattle(view) {
   const opp = opponentName(view);
   if (o.battleRound !== view.round) {
     o.battleRound = view.round;
+    o.heardShots = view.log.length; // don't replay old shots after a reconnect
     buildBattleBoards();
     $('battle-note').textContent = 'Playing on separate devices. Shots appear on both screens.';
   }
@@ -953,6 +966,7 @@ function syncOnlineBattle(view) {
 
   $('log').innerHTML = '';
   for (const entry of view.log) addLog(describeShot(entry));
+  playNewOnlineShot(view, myTurn);
 
   const last = view.log[view.log.length - 1];
   const lead = last ? `${describeShot(last)} ` : '';
@@ -974,6 +988,16 @@ function syncOnlineBattle(view) {
   }
   show('battle');
   renderBattle();
+}
+
+/** Sounds for a shot that has just arrived from the server (yours or your friend's). */
+function playNewOnlineShot(view, myTurn) {
+  const o = state.online;
+  if (view.log.length <= o.heardShots) return;
+  o.heardShots = view.log.length;
+  playShot(view.log[view.log.length - 1].result);
+  if (view.phase === 'over') play(view.winner === view.seat ? 'win' : 'lose', RESULT_DELAY);
+  else if (myTurn) play('turn', RESULT_DELAY);
 }
 
 async function fireOnline(row, col) {
