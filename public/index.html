@@ -20,6 +20,17 @@
 
     <!-- 1. Choose a fleet -->
     <section id="screen-setup" class="screen">
+      <!-- Quick join for a friend who already has a code -->
+      <form id="quick-join" class="quick-join">
+        <h2>Got a code from a friend?</h2>
+        <div class="quick-join-row">
+          <input id="quick-code" type="text" maxlength="4" placeholder="CODE" aria-label="Game code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <input id="quick-name" type="text" maxlength="16" placeholder="Your name" aria-label="Your name" autocomplete="off">
+          <button id="btn-quick-join" type="submit" class="primary">Join game</button>
+        </div>
+        <p id="quick-error" class="error" role="alert"></p>
+      </form>
+
       <h2>Who are you playing?</h2>
       <label class="choice">
         <input type="radio" name="game-mode" value="ai" checked>
