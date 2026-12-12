@@ -14,6 +14,30 @@
   <main>
     <!-- 1. Choose a fleet -->
     <section id="screen-setup" class="screen">
+      <h2>Who are you playing?</h2>
+      <label class="choice">
+        <input type="radio" name="game-mode" value="ai" checked>
+        <span><strong>The computer</strong></span>
+      </label>
+      <div id="ai-options" class="sub-options">
+        <label class="choice">
+          <input type="radio" name="difficulty" value="easy">
+          <span><strong>Easy</strong>: fires mostly at random</span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="difficulty" value="hard" checked>
+          <span><strong>Hard</strong>: hunts your ships down after every hit</span>
+        </label>
+      </div>
+      <label class="choice">
+        <input type="radio" name="game-mode" value="hotseat">
+        <span><strong>A friend on this device</strong>: pass it back and forth between turns</span>
+      </label>
+      <div id="hotseat-options" class="sub-options" hidden>
+        <label class="name-field">Player 1 <input id="name-0" type="text" maxlength="16" placeholder="Player 1" autocomplete="off"></label>
+        <label class="name-field">Player 2 <input id="name-1" type="text" maxlength="16" placeholder="Player 2" autocomplete="off"></label>
+      </div>
+
       <h2>Choose your fleet</h2>
       <label class="choice">
         <input type="radio" name="fleet-mode" value="standard" checked>
@@ -33,7 +57,7 @@
 
     <!-- 2. Place ships -->
     <section id="screen-place" class="screen" hidden>
-      <h2>Place your ships</h2>
+      <h2 id="place-title">Place your ships</h2>
       <p class="hint">Pick a ship, then tap the board to place it. Tap a placed ship to pick it up again.</p>
       <div class="place-layout">
         <div id="place-board" class="board"></div>
@@ -50,22 +74,30 @@
       </div>
     </section>
 
+    <!-- Pass-and-play: covers the screen while the device changes hands -->
+    <section id="screen-handoff" class="screen handoff" hidden>
+      <h2 id="handoff-title"></h2>
+      <p id="handoff-text"></p>
+      <button id="btn-handoff" class="primary"></button>
+    </section>
+
     <!-- 3. Battle -->
     <section id="screen-battle" class="screen" hidden>
       <p id="status" class="status" aria-live="polite"></p>
       <div class="battle-layout">
         <div>
-          <h3>Enemy waters</h3>
+          <h3 id="enemy-title">Enemy waters</h3>
           <div id="enemy-board" class="board"></div>
           <ul id="enemy-fleet" class="fleet-status"></ul>
         </div>
         <div>
-          <h3>Your fleet</h3>
+          <h3 id="own-title">Your fleet</h3>
           <div id="own-board" class="board small"></div>
           <ul id="own-fleet" class="fleet-status"></ul>
         </div>
       </div>
-      <p class="note">Practice opponent: it fires at random. The real computer opponent (easy and hard) and two-player modes come next.</p>
+      <button id="btn-pass" class="primary" hidden></button>
+      <p id="battle-note" class="note"></p>
       <details>
         <summary>Battle log</summary>
         <ol id="log" class="log"></ol>

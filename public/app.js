@@ -1,16 +1,24 @@
-// Browser screens for the core game. All rules live in /shared/game.js.
+// Browser screens. All rules live in /shared/game.js and the computer
+// opponent in /shared/ai.js, so the LAN server can reuse both later.
 import {
   COLUMNS, ROW_COUNT, COL_COUNT, DEFAULT_FLEET, MAX_STUDS, SHIP_NAMES,
   MIN_SHIP_LENGTH, MAX_SHIP_LENGTH, HORIZONTAL, VERTICAL,
   toLabel, studCount, validateFleet, createBoard, canPlace, placeShip, removeShip,
-  isFleetPlaced, randomPlacement, shipCells, shotAt, createGame, setPlayerBoard, fire,
+  isFleetPlaced, randomPlacement, shipCells, shotAt, createGame, setPlayerBoard, fire, publicView,
 } from '/shared/game.js';
+import { chooseShot } from '/shared/ai.js';
 
 const $ = (id) => document.getElementById(id);
 const HUMAN = 0;
 const COMPUTER = 1;
 
 const state = {
+  mode: 'ai', // 'ai' (vs computer) or 'hotseat' (two players, one device)
+  difficulty: 'hard',
+  names: ['Player 1', 'Player 2'],
+  placingPlayer: 0,
+  boards: [null, null], // finished placements, before the battle starts
+  viewer: 0, // whose boards are on screen during the battle
   fleet: [...DEFAULT_FLEET],
   customCounts: { 5: 1, 4: 1, 3: 2, 2: 1 },
   board: null, // board being placed
@@ -18,7 +26,7 @@ const state = {
   orientation: HORIZONTAL,
   hover: null, // { row, col }
   game: null,
-  busy: false, // computer is taking its turn
+  busy: false, // computer is thinking, or a hotseat shot is waiting for the handoff
 };
 
 // ---------- Helpers ----------
@@ -88,8 +96,18 @@ function fleetMode() {
   return document.querySelector('input[name="fleet-mode"]:checked').value;
 }
 
+function checkedValue(name) {
+  return document.querySelector(`input[name="${name}"]:checked`).value;
+}
+
 function initSetup() {
   for (const el of document.querySelectorAll('.max-studs')) el.textContent = MAX_STUDS;
+  for (const radio of document.querySelectorAll('input[name="game-mode"]')) {
+    radio.addEventListener('change', () => {
+      $('ai-options').hidden = checkedValue('game-mode') !== 'ai';
+      $('hotseat-options').hidden = checkedValue('game-mode') !== 'hotseat';
+    });
+  }
   for (const radio of document.querySelectorAll('input[name="fleet-mode"]')) {
     radio.addEventListener('change', () => {
       $('custom-fleet').hidden = fleetMode() !== 'custom';
@@ -108,16 +126,35 @@ function initSetup() {
     const check = validateFleet(fleet);
     if (!check.ok) { $('setup-error').textContent = check.error; return; }
     state.fleet = fleet;
-    startPlacement();
+    state.mode = checkedValue('game-mode');
+    state.difficulty = checkedValue('difficulty');
+    state.names = [0, 1].map((i) => $(`name-${i}`).value.trim() || `Player ${i + 1}`);
+    state.boards = [null, null];
+    startPlacement(0);
   });
   renderCustomRows();
+}
+
+// ---------- Handoff (pass-and-play) ----------
+
+/** Hides everything behind a screen until the next player taps the button. */
+function handoff(title, text, buttonLabel, onReady) {
+  $('handoff-title').textContent = title;
+  $('handoff-text').textContent = text;
+  const btn = $('btn-handoff');
+  btn.textContent = buttonLabel;
+  btn.onclick = onReady;
+  show('handoff');
 }
 
 // ---------- 2. Placement ----------
 
 let placeCells = [];
 
-function startPlacement() {
+function startPlacement(player) {
+  state.placingPlayer = player;
+  $('place-title').textContent = state.mode === 'hotseat'
+    ? `${state.names[player]}, place your ships` : 'Place your ships';
   state.board = createBoard(state.fleet);
   state.selectedShip = 0;
   state.orientation = HORIZONTAL;
@@ -213,7 +250,7 @@ function initPlacement() {
     state.selectedShip = 0;
     renderPlacement();
   });
-  $('btn-ready').addEventListener('click', startBattle);
+  $('btn-ready').addEventListener('click', onPlacementDone);
 }
 
 // ---------- 3. Battle ----------
@@ -221,19 +258,64 @@ function initPlacement() {
 let enemyCells = [];
 let ownCells = [];
 
+function onPlacementDone() {
+  state.boards[state.placingPlayer] = state.board;
+  if (state.mode === 'ai') {
+    state.boards[COMPUTER] = randomPlacement(state.fleet);
+    startBattle();
+  } else if (state.placingPlayer === 0) {
+    const next = state.names[1];
+    handoff(`Pass the device to ${next}`, `${state.names[0]}'s ships are hidden. No peeking!`,
+      `I'm ${next}: place my ships`, () => startPlacement(1));
+  } else {
+    const first = state.names[0];
+    handoff(`Pass the device to ${first}`, `Both fleets are ready. ${first} fires first.`,
+      `I'm ${first}: start the battle`, startBattle);
+  }
+}
+
 function startBattle() {
   let game = createGame({ fleet: state.fleet });
-  game = setPlayerBoard(game, HUMAN, state.board);
-  game = setPlayerBoard(game, COMPUTER, randomPlacement(state.fleet));
+  game = setPlayerBoard(game, 0, state.boards[0]);
+  game = setPlayerBoard(game, 1, state.boards[1]);
   state.game = game;
   state.busy = false;
+  state.viewer = 0;
   enemyCells = buildGrid($('enemy-board'), (btn, row, col) => {
     btn.addEventListener('click', () => onFire(row, col));
   });
   ownCells = buildGrid($('own-board'), (btn) => { btn.disabled = true; });
   $('log').innerHTML = '';
   $('btn-again').hidden = true;
-  setStatus('Your turn: pick a square in enemy waters.');
+  $('btn-pass').hidden = true;
+  $('battle-note').textContent = state.mode === 'ai'
+    ? `Computer opponent: ${state.difficulty === 'easy' ? 'Easy' : 'Hard'}.`
+    : 'Pass-and-play: hand the device over when prompted.';
+  showTurn();
+}
+
+/** Who a player is called in messages: "You"/"The computer", or their name. */
+function nameOf(player) {
+  if (state.mode === 'ai') return player === HUMAN ? 'You' : 'The computer';
+  return state.names[player];
+}
+
+/** Shows the battle from the current player's side, ready for their shot. */
+function showTurn() {
+  state.viewer = state.game.currentPlayer;
+  state.busy = false;
+  $('btn-pass').hidden = true;
+  if (state.mode === 'ai') {
+    $('enemy-title').textContent = 'Enemy waters';
+    $('own-title').textContent = 'Your fleet';
+  } else {
+    $('enemy-title').textContent = `${state.names[1 - state.viewer]}'s waters`;
+    $('own-title').textContent = `${state.names[state.viewer]}'s fleet`;
+  }
+  const last = state.game.log[state.game.log.length - 1];
+  const lead = last ? `${describeShot(last)} ` : '';
+  const who = state.mode === 'ai' ? 'Your turn' : `${state.names[state.viewer]}, your turn`;
+  setStatus(`${lead}${who}: pick a square in enemy waters.`);
   show('battle');
   renderBattle();
 }
@@ -244,7 +326,8 @@ function setStatus(text, kind = '') {
   el.className = `status ${kind}`;
 }
 
-function describeShot(entry, who) {
+function describeShot(entry) {
+  const who = nameOf(entry.player);
   if (entry.result === 'miss') return `${who} fired at ${entry.label}: miss.`;
   if (entry.result === 'hit') return `${who} fired at ${entry.label}: hit!`;
   return `${who} fired at ${entry.label}: sunk the ${entry.shipName}!`;
@@ -258,37 +341,39 @@ function addLog(text) {
 
 function onFire(row, col) {
   const { game } = state;
-  if (state.busy || game.phase !== 'playing' || game.currentPlayer !== HUMAN) return;
-  if (shotAt(game.boards[COMPUTER], row, col)) return;
-  const out = fire(game, HUMAN, row, col);
+  const shooter = state.viewer;
+  if (state.busy || game.phase !== 'playing' || game.currentPlayer !== shooter) return;
+  if (shotAt(game.boards[1 - shooter], row, col)) return;
+  const out = fire(game, shooter, row, col);
   state.game = out.game;
-  const text = describeShot(out, 'You');
+  const text = describeShot(out);
   addLog(text);
-  renderBattle();
-  if (out.won) { finish(true); return; }
-  setStatus(`${text} The enemy is aiming…`);
   state.busy = true;
-  setTimeout(computerTurn, 700);
+  renderBattle();
+  if (out.won) { finish(shooter); return; }
+  if (state.mode === 'ai') {
+    setStatus(`${text} The computer is aiming…`);
+    setTimeout(computerTurn, 700);
+  } else {
+    // Let the shooter see the result, then hand over.
+    const next = state.names[1 - shooter];
+    setStatus(text);
+    const btn = $('btn-pass');
+    btn.textContent = `Done: pass to ${next}`;
+    btn.hidden = false;
+    btn.onclick = () => handoff(`Pass the device to ${next}`, text,
+      `I'm ${next}: show my boards`, showTurn);
+  }
 }
 
-// Placeholder opponent: fires at a random square it hasn't tried.
-// Step 2 replaces this with the real easy and hard computer players.
 function computerTurn() {
   const { game } = state;
-  const target = game.boards[HUMAN];
-  const open = [];
-  for (let r = 0; r < ROW_COUNT; r++) {
-    for (let c = 0; c < COL_COUNT; c++) if (!shotAt(target, r, c)) open.push([r, c]);
-  }
-  const [row, col] = open[Math.floor(Math.random() * open.length)];
+  const { row, col } = chooseShot(publicView(game.boards[HUMAN]), state.difficulty);
   const out = fire(game, COMPUTER, row, col);
   state.game = out.game;
-  state.busy = false;
-  const text = describeShot(out, 'Enemy');
-  addLog(text);
-  renderBattle();
-  if (out.won) { finish(false); return; }
-  setStatus(`${text} Your turn.`);
+  addLog(describeShot(out));
+  if (out.won) { renderBattle(); finish(COMPUTER); return; }
+  showTurn();
 }
 
 function paintBoard(cells, board, { revealShips }) {
@@ -324,21 +409,28 @@ function renderFleetStatus(el, board) {
 function renderBattle() {
   const { game } = state;
   const over = game.phase === 'over';
-  paintBoard(enemyCells, game.boards[COMPUTER], { revealShips: over });
-  paintBoard(ownCells, game.boards[HUMAN], { revealShips: true });
+  const me = state.viewer;
+  const enemy = game.boards[1 - me];
+  paintBoard(enemyCells, enemy, { revealShips: over });
+  paintBoard(ownCells, game.boards[me], { revealShips: true });
   for (let r = 0; r < ROW_COUNT; r++) {
     for (let c = 0; c < COL_COUNT; c++) {
-      enemyCells[r][c].disabled = over || state.busy || !!shotAt(game.boards[COMPUTER], r, c);
+      enemyCells[r][c].disabled = over || state.busy || !!shotAt(enemy, r, c);
     }
   }
-  renderFleetStatus($('enemy-fleet'), game.boards[COMPUTER]);
-  renderFleetStatus($('own-fleet'), game.boards[HUMAN]);
+  renderFleetStatus($('enemy-fleet'), enemy);
+  renderFleetStatus($('own-fleet'), game.boards[me]);
 }
 
-function finish(humanWon) {
-  const shots = state.game.log.filter((e) => e.player === HUMAN).length;
-  if (humanWon) setStatus(`You win! You sank the whole enemy fleet in ${shots} shots.`, 'win');
-  else setStatus('You lose. The enemy sank your whole fleet.', 'lose');
+function finish(winner) {
+  const shots = state.game.log.filter((e) => e.player === winner).length;
+  if (state.mode === 'ai') {
+    if (winner === HUMAN) setStatus(`You win! You sank the whole enemy fleet in ${shots} shots.`, 'win');
+    else setStatus(`You lose. The computer sank your whole fleet in ${shots} shots.`, 'lose');
+  } else {
+    setStatus(`${state.names[winner]} wins! The whole enemy fleet sank in ${shots} shots.`, 'win');
+  }
+  $('btn-pass').hidden = true;
   renderBattle();
   $('btn-again').hidden = false;
 }

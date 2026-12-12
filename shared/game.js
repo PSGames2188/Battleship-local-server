@@ -197,10 +197,13 @@ export function receiveShot(board, row, col) {
 
 /** What an opponent is allowed to see of a board: shots and sunk ships only. */
 export function publicView(board) {
+  const sunkShips = board.ships.filter((s) => s.hits >= s.cells.length);
+  const sunkIds = new Set(sunkShips.map((s) => s.id));
   return {
     fleet: board.fleet,
-    shots: board.shots,
-    sunkShips: board.ships.filter((s) => s.hits >= s.cells.length),
+    // Which ship a hit belongs to stays secret until that ship sinks.
+    shots: board.shots.map((s) => ({ ...s, shipId: sunkIds.has(s.shipId) ? s.shipId : null })),
+    sunkShips,
   };
 }
 
