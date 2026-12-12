@@ -31,6 +31,18 @@
         <p id="quick-error" class="error" role="alert"></p>
       </form>
 
+      <div id="variant-section" class="variant-panel">
+        <h2>Game type</h2>
+        <label class="choice">
+          <input type="radio" name="variant" value="standard" checked>
+          <span><strong>Standard</strong>: classic Battleship, one shot a turn</span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="variant" value="enhanced">
+          <span><strong>Enhanced</strong>: each player also gets a radar scan, an air flyover and a sonar ping to help find ships. Each can be used once, instead of firing.</span>
+        </label>
+      </div>
+
       <h2>Who are you playing?</h2>
       <label class="choice">
         <input type="radio" name="game-mode" value="ai" checked>
@@ -131,6 +143,17 @@
           <h3 id="enemy-title">Enemy waters</h3>
           <div id="enemy-board" class="board"></div>
           <ul id="enemy-fleet" class="fleet-status"></ul>
+          <div id="specials" class="specials" hidden>
+            <h3>Special actions <span class="hint">one use each, instead of firing</span></h3>
+            <div id="special-buttons" class="buttons"></div>
+            <div id="flyover-line" class="buttons line-toggle" hidden>
+              <span class="hint">Fly along a</span>
+              <button data-line="row">Row</button>
+              <button data-line="col">Column</button>
+            </div>
+            <p id="special-help" class="hint"></p>
+            <ul id="intel-list" class="intel-list"></ul>
+          </div>
         </div>
         <div>
           <h3 id="own-title">Your fleet</h3>

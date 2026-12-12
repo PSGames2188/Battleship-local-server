@@ -2,13 +2,14 @@
 // devices play each other. Still no npm dependencies.
 //
 // API (all JSON):
-//   POST /api/games                      { name, fleet }       -> { code, token, seat }
+//   POST /api/games                      { name, fleet, variant } -> { code, token, seat }
 //   POST /api/games/:code/join           { name }              -> { code, token, seat }
 //   GET  /api/games/:code/state?token=                         -> view
 //   GET  /api/games/:code/events?token=  Server-Sent Events; sends "state" with the view on every change
-//   (board, fire and rematch reply with { ok, view })
+//   (board, fire, special and rematch reply with { ok, view })
 //   POST /api/games/:code/board          { token, ships }
 //   POST /api/games/:code/fire           { token, row, col }
+//   POST /api/games/:code/special        { token, kind, target }  (Enhanced games only)
 //   POST /api/games/:code/rematch        { token }
 //   POST /api/games/:code/leave          { token }
 import http from 'node:http';
@@ -146,7 +147,7 @@ export function createAppServer({ store = new RoomStore() } = {}) {
 
     if (req.method === 'POST' && !code) {
       const body = await readJson(req);
-      return sendJson(res, 201, store.create({ name: body.name, fleet: body.fleet }));
+      return sendJson(res, 201, store.create({ name: body.name, fleet: body.fleet, variant: body.variant }));
     }
     if (!code) throw new GameError('Not found.', 404);
 
@@ -170,6 +171,7 @@ export function createAppServer({ store = new RoomStore() } = {}) {
       const { room, seat } = store.seatOf(code, body.token);
       if (action === 'board') store.submitBoard(room, seat, body.ships);
       else if (action === 'fire') store.fire(room, seat, body.row, body.col);
+      else if (action === 'special') store.special(room, seat, body.kind, body.target);
       else if (action === 'rematch') store.rematch(room, seat);
       else if (action === 'leave') store.leave(room, seat);
       else throw new GameError('Not found.', 404);

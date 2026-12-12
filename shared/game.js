@@ -204,6 +204,8 @@ export function publicView(board) {
     // Which ship a hit belongs to stays secret until that ship sinks.
     shots: board.shots.map((s) => ({ ...s, shipId: sunkIds.has(s.shipId) ? s.shipId : null })),
     sunkShips,
+    // Enhanced games only: the answers to scans made on this board.
+    ...(board.intel ? { intel: board.intel } : {}),
   };
 }
 

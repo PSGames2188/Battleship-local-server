@@ -7,7 +7,11 @@ import {
   toLabel, studCount, validateFleet, createBoard, canPlace, placeShip, removeShip,
   isFleetPlaced, randomPlacement, shipCells, shotAt, createGame, setPlayerBoard, fire, publicView,
 } from '/shared/game.js';
-import { chooseShot } from '/shared/ai.js';
+import { chooseShot, chooseSpecial } from '/shared/ai.js';
+import {
+  STANDARD, ENHANCED, SPECIALS, SPECIAL_KINDS, makeEnhanced, useSpecial, normaliseTarget,
+  specialCells, describeValue, intelRemaining,
+} from '/shared/specials.js';
 
 const $ = (id) => document.getElementById(id);
 const HUMAN = 0;
@@ -16,6 +20,11 @@ const COMPUTER = 1;
 const state = {
   mode: 'ai', // 'ai' (vs computer), 'hotseat' (two players, one device) or 'online' (separate devices)
   difficulty: 'hard',
+  variant: STANDARD, // 'standard' or 'enhanced' (special actions)
+  armed: null, // Enhanced: the special action picked and waiting for a target
+  flyLine: 'row', // Enhanced: which way the air flyover goes
+  aim: null, // Enhanced: { row, col } the special action is pointing at
+  lastPointer: 'mouse',
   names: ['Player 1', 'Player 2'],
   placingPlayer: 0,
   boards: [null, null], // finished placements, before the battle starts
@@ -41,12 +50,16 @@ function show(screen) {
 function buildGrid(container, onCell) {
   container.innerHTML = '';
   container.appendChild(Object.assign(document.createElement('div'), { className: 'label' }));
+  const colLabels = [];
+  const rowLabels = [];
   for (const letter of COLUMNS) {
-    container.appendChild(Object.assign(document.createElement('div'), { className: 'label', textContent: letter }));
+    colLabels.push(container.appendChild(Object.assign(document.createElement('div'), { className: 'label', textContent: letter })));
   }
   const cells = [];
+  cells.colLabels = colLabels;
+  cells.rowLabels = rowLabels;
   for (let row = 0; row < ROW_COUNT; row++) {
-    container.appendChild(Object.assign(document.createElement('div'), { className: 'label', textContent: row + 1 }));
+    rowLabels.push(container.appendChild(Object.assign(document.createElement('div'), { className: 'label', textContent: row + 1 })));
     cells.push([]);
     for (let col = 0; col < COL_COUNT; col++) {
       const btn = document.createElement('button');
@@ -158,6 +171,7 @@ function initSetup() {
     const fleet = fleetMode() === 'custom' ? customFleet() : [...DEFAULT_FLEET];
     const check = validateFleet(fleet);
     if (!joining && !check.ok) { $('setup-error').textContent = check.error; return; }
+    state.variant = checkedValue('variant') === ENHANCED ? ENHANCED : STANDARD;
     if (checkedValue('game-mode') === 'online') { startOnlineFromSetup(fleet, joining); return; }
     state.fleet = fleet;
     state.mode = checkedValue('game-mode');
@@ -186,6 +200,7 @@ function updateSetupForm() {
   const joining = online && checkedValue('online-action') === 'join';
   $('join-code-field').hidden = !joining;
   $('fleet-section').hidden = joining;
+  $('variant-section').hidden = joining; // the host picks the game type
   $('btn-start').textContent = joining ? 'Join game' : 'Next: place ships';
 }
 
@@ -558,20 +573,30 @@ function startBattle() {
   let game = createGame({ fleet: state.fleet });
   game = setPlayerBoard(game, 0, state.boards[0]);
   game = setPlayerBoard(game, 1, state.boards[1]);
-  state.game = game;
+  state.game = state.variant === ENHANCED ? makeEnhanced(game) : game;
   state.busy = false;
   state.viewer = 0;
   buildBattleBoards();
+  const kind = state.variant === ENHANCED ? ' Enhanced game.' : '';
   $('battle-note').textContent = state.mode === 'ai'
-    ? `Computer opponent: ${state.difficulty === 'easy' ? 'Easy' : 'Hard'}.`
-    : 'Pass-and-play: hand the device over when prompted.';
+    ? `Computer opponent: ${state.difficulty === 'easy' ? 'Easy' : 'Hard'}.${kind}`
+    : `Pass-and-play: hand the device over when prompted.${kind}`;
   showTurn();
 }
 
 function buildBattleBoards() {
   enemyCells = buildGrid($('enemy-board'), (btn, row, col) => {
-    btn.addEventListener('click', () => onFire(row, col));
+    btn.addEventListener('pointerdown', (e) => { state.lastPointer = e.pointerType; });
+    btn.addEventListener('pointerenter', (e) => {
+      if (state.armed && e.pointerType === 'mouse') { state.aim = { row, col }; renderBattle(); }
+    });
+    btn.addEventListener('click', () => onEnemyClick(row, col));
   });
+  $('enemy-board').onmouseleave = () => {
+    if (state.armed && state.lastPointer === 'mouse') { state.aim = null; renderBattle(); }
+  };
+  state.armed = null;
+  state.aim = null;
   ownCells = buildGrid($('own-board'), (btn) => { btn.disabled = true; });
   $('log').innerHTML = '';
   $('btn-again').hidden = true;
@@ -598,8 +623,10 @@ function showTurn() {
     $('own-title').textContent = `${state.names[state.viewer]}'s fleet`;
   }
   const last = state.game.log[state.game.log.length - 1];
-  const lead = last ? `${describeShot(last)} ` : '';
+  const lead = last ? `${describeShot(last, state.viewer)} ` : '';
   const who = state.mode === 'ai' ? 'Your turn' : `${state.names[state.viewer]}, your turn`;
+  state.armed = null;
+  state.aim = null;
   setStatus(`${lead}${who}: pick a square in enemy waters.`);
   show('battle');
   renderBattle();
@@ -611,8 +638,16 @@ function setStatus(text, kind = '') {
   el.className = `status ${kind}`;
 }
 
-function describeShot(entry) {
+/**
+ * One line about a shot or a special action. The answer to a scan is only
+ * included for the player who made it (`viewer`).
+ */
+function describeShot(entry, viewer) {
   const who = nameOf(entry.player);
+  if (entry.special) {
+    const answer = viewer === entry.player ? `: ${describeValue(entry.special, entry.value)}` : '';
+    return `${who} used ${SPECIALS[entry.special].name} on ${entry.label}${answer}.`;
+  }
   if (entry.result === 'miss') return `${who} fired at ${entry.label}: miss.`;
   if (entry.result === 'hit') return `${who} fired at ${entry.label}: hit!`;
   return `${who} fired at ${entry.label}: sunk the ${entry.shipName}!`;
@@ -637,6 +672,15 @@ function onFire(row, col) {
   state.busy = true;
   renderBattle();
   if (out.won) { finish(shooter); return; }
+  afterTurn(text, text);
+}
+
+/**
+ * After a player's turn: the computer replies, or the device is passed on.
+ * `text` is what the player sees; `handoffText` what the next player sees.
+ */
+function afterTurn(text, handoffText) {
+  const shooter = state.viewer;
   if (state.mode === 'ai') {
     setStatus(`${text} The computer is aiming…`);
     setTimeout(computerTurn, 700);
@@ -647,13 +691,161 @@ function onFire(row, col) {
     const btn = $('btn-pass');
     btn.textContent = `Done: pass to ${next}`;
     btn.hidden = false;
-    btn.onclick = () => handoff(`Pass the device to ${next}`, text,
+    btn.onclick = () => handoff(`Pass the device to ${next}`, handoffText,
       `I'm ${next}: show my boards`, showTurn);
+  }
+}
+
+// ----- Enhanced: special actions -----
+
+function onEnemyClick(row, col) {
+  if (!state.armed) { onFire(row, col); return; }
+  if (state.busy || state.game.phase !== 'playing' || state.game.currentPlayer !== state.viewer) return;
+  // With a mouse the hover already showed the area, so one click is enough.
+  // On a touch screen the first tap shows it and a second tap confirms.
+  const same = state.aim && sameTarget(state.armed, state.aim, { row, col });
+  if (state.lastPointer !== 'mouse' && !same) {
+    state.aim = { row, col };
+    renderBattle();
+    $('special-help').textContent = `Tap again inside the highlighted area to use ${SPECIALS[state.armed].name}, or tap the button again to cancel.`;
+    return;
+  }
+  runSpecial(state.armed, aimTarget(state.armed, { row, col }));
+}
+
+/** The target an action would get if aimed at a square. */
+function aimTarget(kind, cell) {
+  if (kind === 'flyover') return { line: state.flyLine, index: state.flyLine === 'row' ? cell.row : cell.col };
+  return normaliseTarget(kind, cell);
+}
+
+function sameTarget(kind, a, b) {
+  const ta = aimTarget(kind, a);
+  return specialCells(kind, ta).some((c) => c.row === b.row && c.col === b.col);
+}
+
+function runSpecial(kind, target) {
+  if (state.mode === 'online') { specialOnline(kind, target); return; }
+  const player = state.viewer;
+  const out = useSpecial(state.game, player, kind, target);
+  state.game = out.game;
+  state.armed = null;
+  state.aim = null;
+  state.busy = true;
+  const text = describeShot(out.entry, player);
+  addLog(state.mode === 'hotseat' ? describeShot(out.entry) : text);
+  renderBattle();
+  afterTurn(text, describeShot(out.entry));
+}
+
+function armSpecial(kind) {
+  state.armed = state.armed === kind ? null : kind;
+  state.aim = null;
+  renderBattle();
+}
+
+function specialsLeft(player) {
+  return state.game.specials?.[player] || null;
+}
+
+function renderSpecials() {
+  const { game } = state;
+  const panel = $('specials');
+  const enhanced = game.variant === ENHANCED;
+  panel.hidden = !enhanced;
+  if (!enhanced) return;
+  const me = state.viewer;
+  const left = specialsLeft(me) || {};
+  const canAct = game.phase === 'playing' && game.currentPlayer === me && !state.busy;
+  if (!canAct && state.armed) { state.armed = null; state.aim = null; }
+  const wrap = $('special-buttons');
+  wrap.innerHTML = '';
+  for (const kind of SPECIAL_KINDS) {
+    const btn = document.createElement('button');
+    const n = left[kind] || 0;
+    btn.textContent = n > 0 ? SPECIALS[kind].name : `${SPECIALS[kind].name} (used)`;
+    btn.className = state.armed === kind ? 'armed' : '';
+    btn.disabled = !canAct || n <= 0;
+    btn.title = SPECIALS[kind].help;
+    btn.addEventListener('click', () => armSpecial(kind));
+    wrap.appendChild(btn);
+  }
+  $('flyover-line').hidden = state.armed !== 'flyover';
+  for (const b of $('flyover-line').querySelectorAll('button')) b.classList.toggle('armed', b.dataset.line === state.flyLine);
+  $('special-help').textContent = state.armed
+    ? `${SPECIALS[state.armed].help} ${state.lastPointer === 'mouse' ? 'Click' : 'Tap'} enemy waters to aim, or press the button again to cancel.`
+    : '';
+  // What your own scans found, newest first.
+  const list = $('intel-list');
+  list.innerHTML = '';
+  const enemy = game.boards[1 - me];
+  for (const intel of [...(enemy.intel || [])].reverse()) {
+    const li = document.createElement('li');
+    const rem = intelRemaining(enemy, intel);
+    const still = rem !== null && rem !== intel.value ? ` (${rem} still hidden)` : '';
+    li.textContent = `${SPECIALS[intel.kind].name}, ${intel.label}: ${describeValue(intel.kind, intel.value)}${still}`;
+    list.appendChild(li);
+  }
+}
+
+/**
+ * Shades enemy waters with what your scans found: amber where ship sections
+ * were found, striped where a scan proved the water empty, and the aim preview
+ * while a special action is picked.
+ */
+function paintIntel(cells, board) {
+  for (const l of [...cells.colLabels, ...cells.rowLabels]) delete l.dataset.intel;
+  const shot = (r, c) => !!shotAt(board, r, c);
+  for (const intel of board.intel || []) {
+    if (intel.kind === 'sonar') {
+      const { row, col } = intel.target;
+      const d = intel.value;
+      for (let r = 0; r < ROW_COUNT; r++) {
+        for (let c = 0; c < COL_COUNT; c++) {
+          if (shot(r, c)) continue;
+          const dist = Math.abs(r - row) + Math.abs(c - col);
+          if (dist < d) cells[r][c].classList.add('intel-clear');
+          else if (dist === d) cells[r][c].classList.add('intel-ring');
+        }
+      }
+      if (!shot(row, col)) cells[row][col].dataset.intel = d === 0 ? '!' : String(d);
+      continue;
+    }
+    const rem = intelRemaining(board, intel);
+    const area = specialCells(intel.kind, intel.target);
+    for (const c of area) if (!shot(c.row, c.col)) cells[c.row][c.col].classList.add(rem === 0 ? 'intel-clear' : 'intel-found');
+    if (intel.kind === 'radar') {
+      const { row, col } = intel.target;
+      if (!shot(row, col)) cells[row][col].dataset.intel = String(rem);
+    } else {
+      const label = intel.target.line === 'row' ? cells.rowLabels[intel.target.index] : cells.colLabels[intel.target.index];
+      label.dataset.intel = String(rem);
+    }
+  }
+  if (state.armed && state.aim) {
+    for (const c of specialCells(state.armed, aimTarget(state.armed, state.aim))) cells[c.row][c.col].classList.add('aim');
+  }
+}
+
+/** On your own board: a dashed outline where the opponent has scanned. */
+function paintEnemyScans(cells, board) {
+  for (const intel of board.intel || []) {
+    for (const c of specialCells(intel.kind, intel.target)) cells[c.row][c.col].classList.add('scanned');
   }
 }
 
 function computerTurn() {
   const { game } = state;
+  if (game.variant === ENHANCED) {
+    const pick = chooseSpecial(publicView(game.boards[HUMAN]), specialsLeft(COMPUTER), state.difficulty);
+    if (pick) {
+      const out = useSpecial(game, COMPUTER, pick.kind, pick.target);
+      state.game = out.game;
+      addLog(describeShot(out.entry, HUMAN));
+      showTurn();
+      return;
+    }
+  }
   const { row, col } = chooseShot(publicView(game.boards[HUMAN]), state.difficulty);
   const out = fire(game, COMPUTER, row, col);
   state.game = out.game;
@@ -672,7 +864,10 @@ function paintBoard(cells, board, { revealShips }) {
   const last = state.game.log[state.game.log.length - 1];
   const sunk = sunkIds(board);
   for (let r = 0; r < ROW_COUNT; r++) {
-    for (let c = 0; c < COL_COUNT; c++) cells[r][c].className = 'cell';
+    for (let c = 0; c < COL_COUNT; c++) {
+      cells[r][c].className = 'cell';
+      delete cells[r][c].dataset.intel;
+    }
   }
   // Your own ships are always drawn; the enemy's only once sunk.
   const ships = board.ships
@@ -684,7 +879,7 @@ function paintBoard(cells, board, { revealShips }) {
     if (shot.result === 'miss') { btn.classList.add('miss'); continue; }
     btn.classList.add(sunk.has(shot.shipId) ? 'sunk' : 'hit');
   }
-  if (last && board === state.game.boards[1 - last.player]) {
+  if (last && !last.special && board === state.game.boards[1 - last.player]) {
     cells[last.row][last.col].classList.add('last');
   }
 }
@@ -705,11 +900,18 @@ function renderBattle() {
   const over = game.phase === 'over';
   const me = state.viewer;
   const enemy = game.boards[1 - me];
+  renderSpecials();
   paintBoard(enemyCells, enemy, { revealShips: over });
   paintBoard(ownCells, game.boards[me], { revealShips: true });
+  if (game.variant === ENHANCED) {
+    paintIntel(enemyCells, enemy);
+    paintEnemyScans(ownCells, game.boards[me]);
+  }
+  $('enemy-board').classList.toggle('aiming', !!state.armed);
   for (let r = 0; r < ROW_COUNT; r++) {
     for (let c = 0; c < COL_COUNT; c++) {
-      enemyCells[r][c].disabled = over || state.busy || !!shotAt(enemy, r, c);
+      // A scan can be aimed anywhere, even at squares already fired at.
+      enemyCells[r][c].disabled = over || state.busy || (!state.armed && !!shotAt(enemy, r, c));
     }
   }
   renderFleetStatus($('enemy-fleet'), enemy);
@@ -717,7 +919,7 @@ function renderBattle() {
 }
 
 function finish(winner) {
-  const shots = state.game.log.filter((e) => e.player === winner).length;
+  const shots = state.game.log.filter((e) => e.player === winner && !e.special).length;
   if (state.mode === 'ai') {
     if (winner === HUMAN) setStatus(`You win! You sank the whole enemy fleet in ${shots} shots.`, 'win');
     else setStatus(`You lose. The computer sank your whole fleet in ${shots} shots.`, 'lose');
@@ -759,7 +961,7 @@ async function startOnlineFromSetup(fleet, joining) {
   const btn = $('btn-start');
   btn.disabled = true;
   try {
-    startOnline(await api('/api/games', { name: name.trim(), fleet }));
+    startOnline(await api('/api/games', { name: name.trim(), fleet, variant: state.variant }));
   } catch (err) {
     $('setup-error').textContent = err.message;
   } finally {
@@ -939,12 +1141,15 @@ function syncOnlineBattle(view) {
   if (o.battleRound !== view.round) {
     o.battleRound = view.round;
     buildBattleBoards();
-    $('battle-note').textContent = 'Playing on separate devices. Shots appear on both screens.';
+    $('battle-note').textContent = `Playing on separate devices. Shots appear on both screens.${view.variant === ENHANCED ? ' Enhanced game.' : ''}`;
   }
   const boards = [];
   boards[me] = view.myBoard;
   boards[1 - me] = view.enemyBoard;
-  state.game = { phase: view.phase, log: view.log, boards, currentPlayer: view.currentPlayer, winner: view.winner };
+  state.game = {
+    phase: view.phase, log: view.log, boards, currentPlayer: view.currentPlayer, winner: view.winner,
+    variant: view.variant, specials: view.specials,
+  };
   state.viewer = me;
   const myTurn = view.phase === 'playing' && view.currentPlayer === me;
   state.busy = o.pending || !myTurn;
@@ -952,13 +1157,13 @@ function syncOnlineBattle(view) {
   $('own-title').textContent = 'Your fleet';
 
   $('log').innerHTML = '';
-  for (const entry of view.log) addLog(describeShot(entry));
+  for (const entry of view.log) addLog(describeShot(entry, me));
 
   const last = view.log[view.log.length - 1];
-  const lead = last ? `${describeShot(last)} ` : '';
+  const lead = last ? `${describeShot(last, me)} ` : '';
   const again = $('btn-again');
   if (view.phase === 'over') {
-    const shots = view.log.filter((e) => e.player === view.winner).length;
+    const shots = view.log.filter((e) => e.player === view.winner && !e.special).length;
     if (view.winner === me) setStatus(`You win! You sank ${opp}'s whole fleet in ${shots} shots.`, 'win');
     else setStatus(`${opp} wins. They sank your whole fleet in ${shots} shots.`, 'lose');
     again.hidden = view.opponent.left;
@@ -994,6 +1199,26 @@ async function fireOnline(row, col) {
   if (error) setStatus(error, 'lose');
 }
 
+async function specialOnline(kind, target) {
+  const o = state.online;
+  o.pending = true;
+  state.busy = true;
+  state.armed = null;
+  state.aim = null;
+  renderBattle();
+  let error = null;
+  let view = o.view;
+  try {
+    ({ view } = await api(`/api/games/${o.code}/special`, { token: o.token, kind, target }));
+  } catch (err) {
+    error = err.message;
+  }
+  o.pending = false;
+  if (state.online !== o || !o.view) return;
+  onOnlineState(view.version >= o.view.version ? view : o.view);
+  if (error) setStatus(error, 'lose');
+}
+
 async function requestRematch() {
   const o = state.online;
   $('btn-again').disabled = true;
@@ -1013,6 +1238,10 @@ function resumeOnline() {
     if (saved?.code && saved?.token) { startOnline(saved); return true; }
   } catch { /* ignore a broken saved session */ }
   return false;
+}
+
+for (const b of $('flyover-line').querySelectorAll('button')) {
+  b.addEventListener('click', () => { state.flyLine = b.dataset.line; renderBattle(); });
 }
 
 initSetup();
