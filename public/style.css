@@ -1,0 +1,104 @@
+:root {
+  --bg: #0b1d2e;
+  --panel: #12304a;
+  --water: #1c4a6e;
+  --water-hover: #2a6391;
+  --ship: #8a9bab;
+  --hit: #e04f3a;
+  --sunk: #7a1f14;
+  --miss: #cfe3f2;
+  --ok: #3bb273;
+  --bad: #e04f3a;
+  --text: #eef4f9;
+  --muted: #9fb5c8;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+header { padding: 0.75rem 1rem; background: var(--panel); }
+h1 { margin: 0; font-size: 1.4rem; letter-spacing: 0.05em; }
+h2 { margin-top: 0; }
+h3 { margin: 0.5rem 0; font-size: 1rem; color: var(--muted); }
+main { max-width: 1000px; margin: 0 auto; padding: 1rem; }
+
+button {
+  font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid #2c5577; border-radius: 6px; padding: 0.5rem 0.9rem; cursor: pointer;
+}
+button:hover:not(:disabled) { background: #1b4364; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { background: #2367a3; border-color: #2f7cc0; font-weight: 600; margin-top: 0.75rem; }
+button.primary:hover:not(:disabled) { background: #2b78bb; }
+
+.choice { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.5rem 0; cursor: pointer; }
+#custom-fleet { margin: 0.5rem 0 0 1.6rem; }
+.custom-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }
+.custom-row .name { width: 11rem; }
+.custom-row .count { width: 1.5rem; text-align: center; font-weight: 600; }
+.custom-row button { padding: 0.2rem 0.65rem; }
+.studs { color: var(--muted); }
+.error { color: var(--bad); min-height: 1.2em; }
+.hint, .note { color: var(--muted); font-size: 0.9rem; }
+
+/* Boards: 1 label column + 11 columns, 1 label row + 9 rows */
+.board {
+  display: grid;
+  grid-template-columns: 1.4em repeat(11, 1fr);
+  gap: 2px;
+  width: 100%;
+  max-width: 480px;
+  user-select: none;
+  touch-action: manipulation;
+}
+.board.small { max-width: 360px; }
+.board .label { display: flex; align-items: center; justify-content: center; font-size: 0.75rem; color: var(--muted); }
+.board .cell {
+  aspect-ratio: 1; padding: 0; border: 0; border-radius: 3px;
+  background: var(--water); position: relative;
+}
+.board .cell:not(.ship):not(.preview-ok):not(.preview-bad):not(.hit):not(.sunk):hover:not(:disabled) { background: var(--water-hover); }
+.board .cell:disabled { cursor: default; opacity: 1; }
+.board .cell.ship { background: var(--ship); }
+.board .cell.preview-ok { background: var(--ok); }
+.board .cell.preview-bad { background: var(--bad); }
+.board .cell.selected { outline: 2px solid #ffd447; outline-offset: -2px; }
+.board .cell.hit { background: var(--hit); }
+.board .cell.sunk { background: var(--sunk); }
+.board .cell.miss::after {
+  content: ""; position: absolute; inset: 35%; border-radius: 50%; background: var(--miss);
+}
+.board .cell.hit::after, .board .cell.sunk::after {
+  content: "✕"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 0.8em; color: #fff;
+}
+.board .cell.last { box-shadow: 0 0 0 2px #ffd447 inset; }
+
+.place-layout, .battle-layout { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
+.place-layout > .board { flex: 1 1 320px; }
+.battle-layout > div { flex: 1 1 300px; }
+.place-side { flex: 1 1 220px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.ship-list { list-style: none; padding: 0; margin: 0 0 0.75rem; }
+.ship-list li {
+  display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;
+  padding: 0.4rem 0.6rem; margin-bottom: 0.3rem; border-radius: 6px;
+  background: var(--panel); cursor: pointer; border: 2px solid transparent;
+}
+.ship-list li.active { border-color: #ffd447; }
+.ship-list li.placed { opacity: 0.6; }
+.ship-list .pips { letter-spacing: 2px; color: var(--ship); }
+
+.status { font-size: 1.15rem; font-weight: 600; min-height: 1.5em; }
+.status.win { color: var(--ok); }
+.status.lose { color: var(--bad); }
+.fleet-status { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; font-size: 0.85rem; }
+.fleet-status li.sunk { text-decoration: line-through; color: var(--bad); }
+.log { font-size: 0.85rem; color: var(--muted); max-height: 200px; overflow-y: auto; }
+
+@media (max-width: 600px) {
+  main { padding: 0.6rem; }
+  .board.small { max-width: 100%; }
+}

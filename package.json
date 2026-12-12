@@ -1,0 +1,13 @@
+{
+  "name": "battleship-local-server",
+  "version": "0.1.0",
+  "description": "Battleship for 1-2 players on PC or mobile, served from a home server.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}
