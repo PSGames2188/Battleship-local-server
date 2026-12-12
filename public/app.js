@@ -485,6 +485,13 @@ function initPlacement() {
   $('btn-rotate').addEventListener('click', rotate);
   $('place-board').addEventListener('mouseleave', () => { state.hover = null; if (!drag) renderBoardCells(); });
   window.addEventListener('pointermove', onDragMove, { passive: false });
+  // iPhone Safari can still treat the first touch as the start of a scroll or a
+  // text selection, which cancels the drag. Blocking the touch itself once a
+  // ship has been pressed makes press-and-drag work first time.
+  for (const el of [$('ship-list'), $('place-board')]) {
+    el.addEventListener('touchstart', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+  }
+  window.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
   window.addEventListener('pointerup', onDragEnd);
   window.addEventListener('pointercancel', (e) => {
     if (drag && e.pointerId === drag.pointerId) { cancelDrag(); renderPlacement(); }
