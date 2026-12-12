@@ -189,8 +189,20 @@ function handoff(title, text, buttonLabel, onReady) {
 }
 
 // ---------- 2. Placement ----------
+// Ships are dragged with pointer events, which work the same for a mouse and a
+// finger (HTML5 drag-and-drop does not work on iPhone Safari). Drag a ship from
+// the dock onto the board, drag a placed ship to move it, drag it off the board
+// to put it back, and tap it to turn it. Tapping a ship in the dock and then a
+// square still works, and so does the keyboard.
 
 let placeCells = [];
+// The ship being dragged: { shipId, orientation, grab (which square was grabbed),
+// pointerId, startX, startY, moved, anchor ({row, col} or null), ghost, fromBoard }
+let drag = null;
+const DRAG_THRESHOLD = 6; // pixels a press must move before it counts as a drag
+const flip = (o) => (o === HORIZONTAL ? VERTICAL : HORIZONTAL);
+const placedShip = (id) => (id === null ? null : state.board.ships.find((s) => s.id === id) || null);
+const shipAtCell = (row, col) => state.board.ships.find((s) => s.cells.some((c) => c.row === row && c.col === col)) || null;
 
 function startPlacement(player) {
   state.placingPlayer = player;
@@ -201,9 +213,18 @@ function startPlacement(player) {
   state.selectedShip = 0;
   state.orientation = HORIZONTAL;
   state.hover = null;
+  cancelDrag();
   placeCells = buildGrid($('place-board'), (btn, row, col) => {
-    btn.addEventListener('mouseenter', () => { state.hover = { row, col }; renderPlacement(); });
-    btn.addEventListener('click', () => onPlaceClick(row, col));
+    btn.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse' && !drag) { state.hover = { row, col }; renderBoardCells(); }
+    });
+    btn.addEventListener('pointerdown', (e) => {
+      const ship = shipAtCell(row, col);
+      if (!ship) return; // empty square: handled by click (tap to place)
+      const grab = ship.orientation === VERTICAL ? row - ship.row : col - ship.col;
+      beginDrag(e, ship.id, ship.orientation, grab, true);
+    });
+    btn.addEventListener('click', (e) => onCellClick(e, row, col));
   });
   show('place');
   renderPlacement();
@@ -218,78 +239,273 @@ function nextUnplaced(from = 0) {
   return null;
 }
 
-function onPlaceClick(row, col) {
-  $('place-error').textContent = '';
-  const existing = state.board.ships.find((s) => s.cells.some((c) => c.row === row && c.col === col));
-  // Tapping a placed ship (when not holding a different one over it) picks it up.
-  if (existing && (state.selectedShip === null || state.board.ships.some((s) => s.id === state.selectedShip))) {
-    state.board = removeShip(state.board, existing.id);
-    state.selectedShip = existing.id;
-    state.orientation = existing.orientation;
-    renderPlacement();
+// ----- Dragging -----
+
+function beginDrag(e, shipId, orientation, grab, fromBoard, fromDock = false) {
+  if (drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  e.preventDefault(); // no text selection, no long-press menu
+  drag = {
+    shipId, orientation, grab, fromBoard, fromDock, startEl: e.currentTarget, pointerId: e.pointerId,
+    startX: e.clientX, startY: e.clientY, moved: false, anchor: null, ghost: null,
+  };
+}
+
+function onDragMove(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  if (!drag.moved) {
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    state.hover = null;
+    $('place-error').textContent = '';
+    drag.ghost = makeGhost();
+    document.body.appendChild(drag.ghost);
+    document.body.classList.add('dragging');
+  }
+  e.preventDefault();
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  updateDrag();
+}
+
+/** Works out which squares the dragged ship covers and redraws the preview. */
+function updateDrag() {
+  const len = state.board.fleet[drag.shipId].length;
+  const cell = cellAtPoint(drag.x, drag.y);
+  if (cell) {
+    // Line the grabbed square up with the square under the pointer, then nudge
+    // the ship back inside the board so dropping near an edge is easy.
+    const vertical = drag.orientation === VERTICAL;
+    let row = cell.row - (vertical ? drag.grab : 0);
+    let col = cell.col - (vertical ? 0 : drag.grab);
+    row = Math.max(0, Math.min(row, ROW_COUNT - (vertical ? len : 1)));
+    col = Math.max(0, Math.min(col, COL_COUNT - (vertical ? 1 : len)));
+    drag.anchor = { row, col };
+  } else {
+    drag.anchor = null;
+  }
+  styleGhost();
+  renderBoardCells();
+}
+
+function onDragEnd(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const d = drag;
+  if (!d.moved) { // a tap, not a drag
+    drag = null;
+    if (d.fromBoard && !d.fromDock) rotatePlaced(placedShip(d.shipId));
+    else selectFromDock(d.shipId);
+    suppressClick(d);
     return;
   }
-  if (state.selectedShip === null) return;
-  const check = canPlace(state.board, state.selectedShip, row, col, state.orientation);
+  const name = state.board.fleet[d.shipId].name;
+  cancelDrag();
+  if (d.anchor) {
+    const check = canPlace(state.board, d.shipId, d.anchor.row, d.anchor.col, d.orientation);
+    if (check.ok) {
+      state.board = placeShip(state.board, d.shipId, d.anchor.row, d.anchor.col, d.orientation);
+      state.selectedShip = d.shipId;
+      state.orientation = d.orientation;
+    } else {
+      $('place-error').textContent = check.error;
+    }
+  } else if (d.fromBoard) {
+    // Dropped off the board: back to the dock.
+    state.board = removeShip(state.board, d.shipId);
+    state.selectedShip = d.shipId;
+    $('place-error').textContent = `${name} is back in the dock.`;
+  }
+  suppressClick(d);
+  renderPlacement();
+}
+
+function cancelDrag() {
+  drag?.ghost?.remove();
+  document.body.classList.remove('dragging');
+  drag = null;
+}
+
+function cellAtPoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  for (let row = 0; row < placeCells.length; row++) {
+    const col = placeCells[row].indexOf(el);
+    if (col !== -1) return { row, col };
+  }
+  return null;
+}
+
+/** The floating ship that follows the pointer while it is off the board. */
+function makeGhost() {
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  for (let i = 0; i < state.board.fleet[drag.shipId].length; i++) ghost.appendChild(document.createElement('span'));
+  return ghost;
+}
+
+function styleGhost() {
+  const { ghost } = drag;
+  const size = placeCells[0][0].getBoundingClientRect().width;
+  const step = size + 2; // board gap
+  ghost.style.setProperty('--size', `${size}px`);
+  ghost.classList.toggle('vertical', drag.orientation === VERTICAL);
+  // Over the board the green/red preview shows the ship, so hide the ghost.
+  ghost.classList.toggle('over-board', !!drag.anchor);
+  const dx = drag.orientation === VERTICAL ? size / 2 : drag.grab * step + size / 2;
+  const dy = drag.orientation === VERTICAL ? drag.grab * step + size / 2 : size / 2;
+  ghost.style.transform = `translate(${drag.x - dx}px, ${drag.y - dy}px)`;
+}
+
+// ----- Taps, rotation and keyboard -----
+
+// The browser sends a click after a tap or drag that started on a square. The
+// pointer handlers have already dealt with it, so that click is ignored.
+let suppressed = { el: null, until: 0 };
+function suppressClick(d) {
+  suppressed = d.fromBoard && !d.fromDock ? { el: d.startEl, until: Date.now() + 500 } : { el: null, until: 0 };
+}
+
+function onCellClick(e, row, col) {
+  if (e.currentTarget === suppressed.el && Date.now() < suppressed.until && e.detail !== 0) return;
+  suppressed = { el: null, until: 0 };
+  $('place-error').textContent = '';
+  const ship = shipAtCell(row, col);
+  if (ship) { rotatePlaced(ship); return; } // keyboard Enter on a ship
+  const id = state.selectedShip;
+  if (id === null || placedShip(id)) return;
+  const check = canPlace(state.board, id, row, col, state.orientation);
   if (!check.ok) { $('place-error').textContent = check.error; return; }
-  state.board = placeShip(state.board, state.selectedShip, row, col, state.orientation);
-  state.selectedShip = nextUnplaced(state.selectedShip + 1);
+  state.board = placeShip(state.board, id, row, col, state.orientation);
+  state.selectedShip = nextUnplaced(id + 1);
+  renderPlacement();
+}
+
+function selectFromDock(id) {
+  $('place-error').textContent = '';
+  state.selectedShip = id;
+  renderPlacement();
+}
+
+/** Turns a placed ship. If it would not fit, slides it along to find room. */
+function rotatePlaced(ship) {
+  if (!ship) return;
+  $('place-error').textContent = '';
+  state.selectedShip = ship.id;
+  const o = flip(ship.orientation);
+  const len = state.board.fleet[ship.id].length;
+  for (let k = 0; k < len; k++) {
+    const row = o === VERTICAL ? ship.row - k : ship.row;
+    const col = o === VERTICAL ? ship.col : ship.col - k;
+    if (canPlace(state.board, ship.id, row, col, o).ok) {
+      state.board = placeShip(state.board, ship.id, row, col, o);
+      state.orientation = o;
+      renderPlacement();
+      return;
+    }
+  }
+  $('place-error').textContent = `No room to turn the ${state.board.fleet[ship.id].name} here. Drag it somewhere with more space.`;
   renderPlacement();
 }
 
 function rotate() {
-  state.orientation = state.orientation === HORIZONTAL ? VERTICAL : HORIZONTAL;
+  if (drag?.moved) { drag.orientation = flip(drag.orientation); updateDrag(); return; }
+  const ship = placedShip(state.selectedShip);
+  if (ship) { rotatePlaced(ship); return; }
+  state.orientation = flip(state.orientation);
   renderPlacement();
 }
 
+// ----- Drawing -----
+
 function renderPlacement() {
+  renderBoardCells();
+  renderDock();
+  $('btn-ready').disabled = !isFleetPlaced(state.board);
+}
+
+function renderBoardCells() {
   const { board } = state;
+  const moving = drag?.moved ? drag.shipId : null;
   for (const row of placeCells) for (const btn of row) btn.className = 'cell';
   for (const ship of board.ships) {
-    for (const c of ship.cells) placeCells[c.row][c.col].classList.add('ship');
+    if (ship.id === moving) continue; // shown as the preview instead
+    for (const c of ship.cells) {
+      placeCells[c.row][c.col].classList.add('ship');
+      if (ship.id === state.selectedShip) placeCells[c.row][c.col].classList.add('selected');
+    }
   }
-  // Preview where the selected ship would go.
-  if (state.hover && state.selectedShip !== null && !board.ships.some((s) => s.id === state.selectedShip)) {
-    const len = board.fleet[state.selectedShip].length;
-    const ok = canPlace(board, state.selectedShip, state.hover.row, state.hover.col, state.orientation).ok;
-    for (const c of shipCells(state.hover.row, state.hover.col, len, state.orientation)) {
+  let preview = null;
+  if (drag?.moved && drag.anchor) {
+    preview = { id: drag.shipId, ...drag.anchor, orientation: drag.orientation };
+  } else if (!drag && state.hover && state.selectedShip !== null && !placedShip(state.selectedShip)) {
+    preview = { id: state.selectedShip, ...state.hover, orientation: state.orientation };
+  }
+  if (preview) {
+    const len = board.fleet[preview.id].length;
+    const ok = canPlace(board, preview.id, preview.row, preview.col, preview.orientation).ok;
+    for (const c of shipCells(preview.row, preview.col, len, preview.orientation)) {
       placeCells[c.row]?.[c.col]?.classList.add(ok ? 'preview-ok' : 'preview-bad');
     }
   }
-  $('orient-label').textContent = state.orientation === HORIZONTAL ? 'across' : 'down';
+  const selected = placedShip(state.selectedShip);
+  $('btn-rotate').textContent = selected
+    ? `Turn ${board.fleet[selected.id].name} (R)`
+    : `Rotate (R): ${state.orientation === HORIZONTAL ? 'across' : 'down'}`;
+}
 
+function renderDock() {
+  const { board } = state;
   const list = $('ship-list');
   list.innerHTML = '';
   for (const spec of board.fleet) {
     const li = document.createElement('li');
-    const placed = board.ships.some((s) => s.id === spec.id);
-    li.className = `${placed ? 'placed' : ''} ${state.selectedShip === spec.id ? 'active' : ''}`;
-    li.innerHTML = `<span>${spec.name}</span><span class="pips">${pips(spec.length)}</span>`;
-    li.addEventListener('click', () => {
-      if (placed) state.board = removeShip(state.board, spec.id);
-      state.selectedShip = spec.id;
-      renderPlacement();
+    const ship = placedShip(spec.id);
+    li.className = `${ship ? 'placed' : ''} ${state.selectedShip === spec.id ? 'active' : ''}`;
+    const name = Object.assign(document.createElement('span'), {
+      className: 'ship-name', textContent: ship ? `✓ ${spec.name}` : spec.name,
+    });
+    const shape = document.createElement('span');
+    shape.className = 'dock-ship';
+    shape.title = ship ? 'Drag to move' : 'Drag onto the board';
+    for (let i = 0; i < spec.length; i++) shape.appendChild(document.createElement('span'));
+    li.append(name, shape);
+    li.addEventListener('pointerdown', (e) => {
+      const seg = [...shape.children].indexOf(e.target);
+      const grab = Math.max(0, seg);
+      if (ship) {
+        // Dragging a placed ship from the dock moves it, keeping its direction.
+        beginDrag(e, spec.id, ship.orientation, ship.orientation === VERTICAL ? 0 : grab, true, true);
+      } else {
+        beginDrag(e, spec.id, state.orientation, state.orientation === VERTICAL ? 0 : grab, false);
+      }
     });
     list.appendChild(li);
   }
-  $('btn-ready').disabled = !isFleetPlaced(board);
 }
 
 function initPlacement() {
   $('btn-rotate').addEventListener('click', rotate);
-  $('place-board').addEventListener('mouseleave', () => { state.hover = null; renderPlacement(); });
+  $('place-board').addEventListener('mouseleave', () => { state.hover = null; if (!drag) renderBoardCells(); });
+  window.addEventListener('pointermove', onDragMove, { passive: false });
+  window.addEventListener('pointerup', onDragEnd);
+  window.addEventListener('pointercancel', (e) => {
+    if (drag && e.pointerId === drag.pointerId) { cancelDrag(); renderPlacement(); }
+  });
   document.addEventListener('keydown', (e) => {
-    if ((e.key === 'r' || e.key === 'R') && !$('screen-place').hidden) rotate();
+    if ($('screen-place').hidden || e.target.matches?.('input')) return;
+    if (e.key === 'r' || e.key === 'R') rotate();
+    if (e.key === 'Escape' && drag) { cancelDrag(); renderPlacement(); }
   });
   $('btn-random').addEventListener('click', () => {
+    cancelDrag();
     state.board = randomPlacement(state.fleet);
     state.selectedShip = null;
     $('place-error').textContent = '';
     renderPlacement();
   });
   $('btn-clear').addEventListener('click', () => {
+    cancelDrag();
     state.board = createBoard(state.fleet);
     state.selectedShip = 0;
+    $('place-error').textContent = '';
     renderPlacement();
   });
   $('btn-ready').addEventListener('click', onPlacementDone);
