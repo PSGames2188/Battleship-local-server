@@ -24,6 +24,11 @@ services:
     container_name: battleship-mdns
     restart: unless-stopped
     network_mode: host
+    # Docker's default AppArmor profile blocks D-Bus, which avahi-publish needs
+    # to talk to the host's avahi-daemon ("Failed to create client object:
+    # Access denied"). This lifts AppArmor for this tiny container only.
+    security_opt:
+      - apparmor:unconfined
     environment:
       MDNS_NAME: ${MDNS_NAME:-battleship.local}
       # Leave empty to detect automatically, or set e.g. MDNS_IP=192.168.1.226 in .env
