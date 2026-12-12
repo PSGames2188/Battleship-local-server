@@ -37,6 +37,12 @@ For games on two devices the server keeps the real game, so neither device ever 
 
 Ships are drawn as small warships with a pointed bow, gun turrets and a bridge at the stern. A hit leaves a red mark on the ship, and a sunk ship turns into a dark wreck. You can't see enemy ships until you sink them; then the whole wreck shows on their board.
 
+## Sound
+
+The game plays short sound effects: a cannon shot, a splash for a miss, an explosion for a hit, a bigger one when a ship sinks, a tune when you win or lose, a knock when you place a ship and a tick when you turn one. In games on separate devices a chime tells you it's your turn. The sounds are made by the browser itself, so there are no audio files.
+
+Tap the speaker button at the top right to turn sound off or on; each device remembers its choice. Phones only allow sound after your first tap, and an iPhone on silent stays silent.
+
 ## Run it on your own computer
 
 You need [Node.js](https://nodejs.org) 20 or newer. There are no other installs (no npm packages).
@@ -120,7 +126,7 @@ Tips:
 
 - `shared/game.js`: all the game rules. It runs in the browser and on the server.
 - `shared/ai.js`: the computer opponent (Easy and Hard).
-- `public/`: the browser game screens.
+- `public/`: the browser game screens. `public/sound.js` makes the sound effects; call `play('name')` to use one.
 - `server/`: the web server and the two-device game rooms (`rooms.js`).
 - `server.js`: starts the server.
 - `mdns/`, `caddy/`, `docker-compose.homelab.yml`: the optional homelab extra.
