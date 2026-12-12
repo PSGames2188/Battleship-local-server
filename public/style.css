@@ -133,3 +133,29 @@ button.primary:hover:not(:disabled) { background: #2b78bb; }
 .quick-join-row button.primary { margin-top: 0; }
 .quick-join .error { margin: 0.3rem 0 0.4rem; min-height: 0; }
 .quick-join .error:empty { margin: 0 0 0.5rem; }
+
+/* Drag-and-drop placement */
+#place-board, .ship-list { -webkit-user-select: none; -webkit-touch-callout: none; }
+#place-board .cell.ship { cursor: grab; touch-action: none; }
+.dock-ship { display: inline-flex; gap: 2px; padding: 4px; margin: -4px; cursor: grab; touch-action: none; }
+.dock-ship span { width: 1.15rem; height: 1.15rem; border-radius: 3px; background: var(--ship); }
+.ship-list li.placed .dock-ship span { background: #5b6b7a; }
+.ship-list li.placed { opacity: 0.75; }
+.drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none;
+  display: flex; gap: 2px; opacity: 0.85; will-change: transform;
+}
+.drag-ghost.vertical { flex-direction: column; }
+.drag-ghost.over-board { opacity: 0; }
+.drag-ghost span {
+  width: var(--size); height: var(--size); border-radius: 3px;
+  background: var(--ship); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+body.dragging, body.dragging * { cursor: grabbing !important; }
+@media (max-width: 600px) {
+  /* Keep the dock and buttons close under the board on phones */
+  .place-layout { gap: 0.75rem; }
+  .ship-list { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem; }
+  .ship-list li { margin: 0; padding: 0.45rem 0.5rem; font-size: 0.9rem; }
+  .dock-ship span { width: 0.95rem; height: 0.95rem; }
+}
