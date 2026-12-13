@@ -13,7 +13,7 @@ import { play, playShot, bindMuteButton } from './sound.js';
 const $ = (id) => document.getElementById(id);
 const HUMAN = 0;
 const COMPUTER = 1;
-const RESULT_DELAY = 1.1; // seconds from a winning shot to the win/lose tune
+const RESULT_DELAY = 2; // seconds from the last shot to the win/lose music or turn bell
 
 const state = {
   mode: 'ai', // 'ai' (vs computer), 'hotseat' (two players, one device) or 'online' (separate devices)

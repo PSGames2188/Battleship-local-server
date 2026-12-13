@@ -32,6 +32,7 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
 };
 
 const MAX_BODY = 16 * 1024;

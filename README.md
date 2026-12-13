@@ -39,7 +39,9 @@ Ships are drawn as small warships with a pointed bow, gun turrets and a bridge a
 
 ## Sound
 
-The game plays short sound effects: a cannon shot, a splash for a miss, an explosion for a hit, a bigger one when a ship sinks, a tune when you win or lose, a knock when you place a ship and a tick when you turn one. In games on separate devices a chime tells you it's your turn. The sounds are made by the browser itself, so there are no audio files.
+The game uses real recorded sound effects: a cannon firing, then a splash when a shot misses, an explosion when it hits, and a bigger explosion with the wreck bubbling down when a ship sinks. A brass fanfare plays when you win and a ship's bell tolls when you lose. A wooden knock plays when you place or turn a ship. In games on separate devices a single ring of the ship's bell tells you it's your turn. Each shot sound has a few takes, so repeated shots don't all sound the same.
+
+All the recordings are public domain (CC0). The credits are in `public/sounds/CREDITS.md`.
 
 Tap the speaker button at the top right to turn sound off or on; each device remembers its choice. Phones only allow sound after your first tap, and an iPhone on silent stays silent.
 
@@ -126,7 +128,7 @@ Tips:
 
 - `shared/game.js`: all the game rules. It runs in the browser and on the server.
 - `shared/ai.js`: the computer opponent (Easy and Hard).
-- `public/`: the browser game screens. `public/sound.js` makes the sound effects; call `play('name')` to use one.
+- `public/`: the browser game screens. `public/sound.js` plays the sound effects in `public/sounds/`; call `play('name')` to use one.
 - `server/`: the web server and the two-device game rooms (`rooms.js`).
 - `server.js`: starts the server.
 - `mdns/`, `caddy/`, `docker-compose.homelab.yml`: the optional homelab extra.
